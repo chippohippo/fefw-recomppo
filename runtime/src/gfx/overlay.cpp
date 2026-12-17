@@ -325,6 +325,13 @@ struct Overlay::Impl {
     std::atomic<int> counter_corner{0};
     std::atomic<int> counter_detail{1};
     std::atomic<bool> counter_in_shots{false};
+    // Optional HUD (set_hud): drawn with the menu hidden. The function pointer is set before frames, or replaced from the main thread
+    // before the present thread calls it; the flags are atomics so the callback can arm keyboard capture without taking mu.
+    std::atomic<void (*)()> hud_draw{nullptr};
+    std::atomic<bool> hud_show{false};
+    std::atomic<bool> hud_capture{false};
+    std::atomic<int> hud_hotkey{0};
+    std::atomic<int> hud_hotkey_presses{0};
     bool counter_was_on = false;
     bool counter_have_prev = false;
     std::chrono::steady_clock::time_point counter_prev{};
@@ -736,6 +743,15 @@ void Overlay::set_pointer(bool show, float x, float y, bool in_screenshots) {
     s.ptr_show.store(show, std::memory_order_relaxed);
 }
 
+void Overlay::set_hud(void (*draw)(), bool show, int hotkey_scancode) {
+    impl_->hud_draw.store(draw, std::memory_order_relaxed);
+    impl_->hud_hotkey.store(hotkey_scancode, std::memory_order_relaxed);
+    if (!show || !draw) impl_->hud_capture.store(false, std::memory_order_relaxed);
+    impl_->hud_show.store(show && draw != nullptr, std::memory_order_relaxed);
+}
+void Overlay::hud_set_capture(bool on) { impl_->hud_capture.store(on, std::memory_order_relaxed); }
+int Overlay::take_hud_hotkey() { return impl_->hud_hotkey_presses.exchange(0, std::memory_order_relaxed); }
+
 void Overlay::set_counter(const CounterConfig& c) {
     Impl& s = *impl_;
     s.counter_corner.store(std::clamp(c.corner, 0, 3), std::memory_order_relaxed);
@@ -1023,7 +1039,9 @@ void Overlay::Impl::draw_keyboard(double now_s) {
 }
 
 bool Overlay::keyboard_open() const { return impl_->kb_poll(); }
-bool Overlay::blocks_game() const { return impl_->visible || impl_->kb_poll(); }
+bool Overlay::blocks_game() const {
+    return impl_->visible || impl_->kb_poll() || (impl_->hud_show.load(std::memory_order_relaxed) && impl_->hud_capture.load(std::memory_order_relaxed));
+}
 void Overlay::set_keyboard_abxy(bool by_label) { impl_->kb_by_label.store(by_label, std::memory_order_relaxed); }
 
 uint64_t Overlay::set_keyboard_pad(uint64_t buttons, int lx, int ly) {
@@ -1123,9 +1141,15 @@ bool Overlay::handle_event(const input::Event& e) {
         if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle();
         return true;   // the toggle key never reaches the game (press, repeat and release)
     }
+    const int hud_key = s.hud_hotkey.load(std::memory_order_relaxed);
+    if (hud_key && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == hud_key) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) s.hud_hotkey_presses.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
     const bool kb = s.kb_poll();
     if (kb && (e.type == EventType::KeyDown || e.type == EventType::KeyUp || e.type == EventType::Text)) return s.kb_key_event(e);
-    if (!s.visible && !kb) return false;
+    const bool hud_cap = s.hud_show.load(std::memory_order_relaxed) && s.hud_capture.load(std::memory_order_relaxed);
+    if (!s.visible && !kb && !hud_cap) return false;
     std::lock_guard<std::mutex> lk(s.mu);
     ImGuiContext* prev = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(s.imgui);
@@ -1167,6 +1191,10 @@ bool Overlay::handle_event(const input::Event& e) {
     ImGui::SetCurrentContext(prev);
     // the on-screen keyboard takes the whole mouse while it is up
     if (kb) consumed = e.type == EventType::MouseMotion || e.type == EventType::MouseButtonDown || e.type == EventType::MouseButtonUp || e.type == EventType::MouseWheel;
+    // the experiment console takes the keyboard (and mouse buttons) so a typed command does not reach the game
+    if (hud_cap && (e.type == EventType::KeyDown || e.type == EventType::KeyUp || e.type == EventType::Text || e.type == EventType::MouseButtonDown ||
+                    e.type == EventType::MouseButtonUp || e.type == EventType::MouseWheel))
+        return true;
     return consumed;
 }
 
@@ -1400,7 +1428,8 @@ void Overlay::draw(const FrameInfo& f) {
     const bool notes_ok = !s.visible && !kb_on && !s.ctx.renderer->capture_pending();
     const bool update_on = notes_ok && s.update_note_visible(now_s, dt_s);
     const bool pad_on = notes_ok && s.pad_note_visible(dt_s);
-    if (!s.visible && !counter_on && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on) {
+    const bool hud_on = s.hud_show.load(std::memory_order_relaxed) && s.hud_draw.load(std::memory_order_relaxed) && !s.ctx.renderer->capture_pending();
+    if (!s.visible && !counter_on && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on && !hud_on) {
         s.last_frame = now;
         s.counter_was_on = false;
         return;
@@ -1423,7 +1452,7 @@ void Overlay::draw(const FrameInfo& f) {
     }
     // a screenshot leaves the counter out unless asked for; with the menu hidden there is then nothing to draw
     const bool show_counter = counter_on && (s.counter_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
-    if (!s.visible && !show_counter && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on) {
+    if (!s.visible && !show_counter && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on && !hud_on) {
         s.last_frame = now;
         return;
     }
@@ -1465,6 +1494,8 @@ void Overlay::draw(const FrameInfo& f) {
         dl->AddConvexPolyFilled(poly, 7, IM_COL32(255, 255, 255, 255));
         dl->AddPolyline(poly, 7, IM_COL32(0, 0, 0, 255), ImDrawFlags_Closed, 1.5f * k);
     }
+    if (hud_on)
+        if (void (*draw_hud)() = s.hud_draw.load(std::memory_order_relaxed)) draw_hud();
     ImGui::Render();
 
     // one dynamic-rendering pass that draws the ImGui draw data into view

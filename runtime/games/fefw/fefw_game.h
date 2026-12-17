@@ -176,6 +176,11 @@ MouseInfo mouse_info();
 constexpr size_t kMaxFontBytes = 64ull << 20;
 bool decompress_zst(const std::vector<uint8_t>& comp, std::vector<uint8_t>& out, size_t max_bytes = kMaxFontBytes);
 
+// fefw_experiment.cpp: optional [experiment] features (randomizer, challenge rules, battle log, hit rate, console). All off by default.
+void experiment_install();
+void experiment_frame();
+void experiment_bind_overlay(gfx::Overlay* overlay);
+
 // fefw_prompts.cpp: the button glyphs of the game's text follow the controller in use ([prompts] style; notes/prompts.md)
 void prompts_install(play::GameHost* host);
 void prompts_remove();
