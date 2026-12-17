@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Dear ImGui overlay (declarations in include/nxrt/overlay.h). ImGui and its Vulkan backend are pinned in cmake/gfx_deps.cmake.
 #include "nxrt/overlay.h"
+#include "nxrt/pcux.h"
 
 #include <windows.h>
 
@@ -1386,6 +1387,28 @@ void Overlay::Impl::draw_note(const FrameInfo& f) {
     dl->AddText(font, size, ImVec2(x0 + pad, y0 + pad), IM_COL32(255, 255, 255, 220), text);
 }
 
+void draw_pcux_notes(const FrameInfo& f, const std::string& toast, const std::string& keys) {
+    ImFont* font = ImGui::GetFont();
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float size = std::clamp(std::round(static_cast<float>(f.extent.height) / 52.f), 13.f, 28.f);
+    const float pad = size * 0.45f;
+    if (!toast.empty()) {
+        const ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, toast.c_str());
+        const float W = static_cast<float>(f.extent.width);
+        const float x0 = (W - sz.x) * 0.5f - pad;
+        const float y0 = size * 3.2f;
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + sz.x + 2.f * pad, y0 + sz.y + 2.f * pad), IM_COL32(0, 0, 0, 170), size * 0.3f);
+        dl->AddText(font, size, ImVec2(x0 + pad, y0 + pad), IM_COL32(255, 244, 220, 255), toast.c_str());
+    }
+    if (!keys.empty()) {
+        const ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, keys.c_str());
+        const float margin = size * 0.8f;
+        const float y0 = static_cast<float>(f.extent.height) - margin - sz.y - 2.f * pad;
+        dl->AddRectFilled(ImVec2(margin, y0), ImVec2(margin + sz.x + 2.f * pad, y0 + sz.y + 2.f * pad), IM_COL32(0, 0, 0, 150), size * 0.3f);
+        dl->AddText(font, size, ImVec2(margin + pad, y0 + pad), IM_COL32(230, 240, 255, 255), keys.c_str());
+    }
+}
+
 void Overlay::draw(const FrameInfo& f) {
     Impl& s = *impl_;
     if (s.want_hide.exchange(false)) set_visible(false);   // the menu asked to close during the last frame (mu is not held here)
@@ -1400,7 +1423,10 @@ void Overlay::draw(const FrameInfo& f) {
     const bool notes_ok = !s.visible && !kb_on && !s.ctx.renderer->capture_pending();
     const bool update_on = notes_ok && s.update_note_visible(now_s, dt_s);
     const bool pad_on = notes_ok && s.pad_note_visible(dt_s);
-    if (!s.visible && !counter_on && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on) {
+    const std::string pc_toast = pcux::toast_text();
+    const std::string pc_keys = pcux::overlay_text();
+    const bool pc_on = (!pc_toast.empty() || !pc_keys.empty()) && !s.ctx.renderer->capture_pending();
+    if (!s.visible && !counter_on && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on && !pc_on) {
         s.last_frame = now;
         s.counter_was_on = false;
         return;
@@ -1423,7 +1449,7 @@ void Overlay::draw(const FrameInfo& f) {
     }
     // a screenshot leaves the counter out unless asked for; with the menu hidden there is then nothing to draw
     const bool show_counter = counter_on && (s.counter_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
-    if (!s.visible && !show_counter && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on) {
+    if (!s.visible && !show_counter && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on && !pc_on) {
         s.last_frame = now;
         return;
     }
@@ -1455,6 +1481,7 @@ void Overlay::draw(const FrameInfo& f) {
     const float under_mods = mods_on ? s.draw_mods_note(f) : 0.f;
     const float under_update = update_on ? s.draw_update_note(f, under_mods) : under_mods;
     if (pad_on) s.draw_pad_note(f, under_update);
+    if (pc_on) draw_pcux_notes(f, pc_toast, pc_keys);
     if (ptr_on) {   // a plain arrow, white with a dark outline, sized with the frame height
         const float k = std::max(1.f, static_cast<float>(f.extent.height) / 720.f);
         const float x = s.ptr_x.load(std::memory_order_relaxed), y = s.ptr_y.load(std::memory_order_relaxed);

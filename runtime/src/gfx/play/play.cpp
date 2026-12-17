@@ -44,6 +44,7 @@
 #include "nxrt/dispatch.h"
 #include "nxrt/hooks.h"
 #include "nxrt/input.h"
+#include "nxrt/pcux.h"
 #include "nxrt/services_api.h"
 #include "nxrt/haptic.h"
 #include "nxrt/input_source.h"
@@ -149,7 +150,8 @@ public:
         n.style = hid::NpadStyle::FullKey;
         // ... and a game layer's (hid::jc2_mouse_layer_buttons: Fortune's Weave's world map pin by right click)
         n.buttons = pf.buttons | kb.buttons | jc2_buttons_.load(std::memory_order_relaxed) | hid::jc2_mouse_layer_buttons_get();
-        n.left = combine(pf.left, kb.lx, kb.ly);
+        const float walk = pcux::keyboard_move_scale();
+        n.left = combine(pf.left, kb.lx * walk, kb.ly * walk);
         float lrx = 0, lry = 0;   // a game layer's right stick (hid::jc2_mouse_layer_stick: the forecast's weapon / art switch by mouse)
         hid::jc2_mouse_layer_stick_get(&lrx, &lry);
         n.right = combine(pf.right, kb.rx + lrx, kb.ry + lry);
@@ -337,7 +339,7 @@ void apply_audio(const AudioSettings& a) { audio::set_master_volume(static_cast<
 
 void apply_unfocused_mute() {
     G& st = g();
-    audio::set_muted(st.window && st.settings.audio.mute_unfocused && !platform::focused());
+    audio::set_muted((st.window && st.settings.audio.mute_unfocused && !platform::focused()) || pcux::muted());
 }
 
 // The display's refresh rate for the frame cap. NXRT_FORCE_REFRESH_HZ=<n> (a test hook: check the 60 Hz paths on a faster display) replaces it.
@@ -624,8 +626,16 @@ void handle_event(const input::Event& e, uint64_t now) {
         if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle_fps_counter();
         return;
     }
-    if (st.overlay && st.overlay->handle_event(e)) return;
+    if (st.overlay && st.overlay->handle_event(e)) {
+        pcux::handle_event(e, now, true);   // a key released while the menu holds it must not stay stuck
+        return;
+    }
     const bool menu_blocked = st.overlay && st.overlay->blocks_game();
+    if (e.type == EventType::Quit && st.quit_on_close && !pcux::accept_quit(now)) {
+        platform::clear_quit();
+        return;
+    }
+    if (pcux::handle_event(e, now, menu_blocked)) return;
     if ((e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) || e.type == EventType::MouseButtonDown || e.type == EventType::MouseWheel)
         st.last_dev = LastDevice::KeyboardMouse;
     switch (e.type) {
@@ -758,6 +768,7 @@ void poll_pads(uint64_t now) {
             if (tmp.buttons != 0 || off_centre(tmp.left) || off_centre(tmp.right)) {
                 st.last_dev = LastDevice::Pad;
                 st.last_pad_kind = static_cast<int>(infos[i].kind);
+                pcux::note_pad_used(infos[i].id);
                 mm::pointer().on_other_input();
                 if (!(st.overlay && st.overlay->blocks_game())) hid::jc2_mouse_other_input();   // the last device used wins
             }
@@ -805,8 +816,11 @@ void poll_pads(uint64_t now) {
         pf.left = hid::StickValue{};
         pf.right = hid::StickValue{};
     }
+    pcux::note_pad_buttons(pf.buttons);
     st.source_owner->set_pad(pf);
 }
+
+void service_pcux(G& st, uint64_t now);   // defined after the settings host: it writes controls.ini through that host
 
 // set while update_hook runs: keyboard_service stays out of it
 thread_local bool t_in_update = false;
@@ -940,6 +954,12 @@ int update_hook(::Ctx*, uint64_t, void*) {
     else if (game_menu) ctx = Ctx::Menu;
     else ctx = gf.play_ctx;
     st.engine->set_context(ctx, now);
+    const char* pcux_where = "play";
+    if (ctx == Ctx::Menu) pcux_where = "menu";
+    else if (ctx == Ctx::Map) pcux_where = "map";
+    else if (ctx == Ctx::Alt) pcux_where = "alt";
+    else if (ctx == Ctx::Inspect) pcux_where = "inspect";
+    pcux::note_context(pcux_where);
 
     {   // button prompts: the style that shows, and the icon textures behind it
         PromptInputs pin;
@@ -979,6 +999,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
         return cached;
     };
     auto should_pause = [&]() {
+        if (pcux::pause_held()) return true;
         const bool ov = st.overlay && st.overlay->blocks_game();
         if (ov && st.settings.fastboot.pause_in_menu) return true;
         const bool unfoc = st.window && !platform::focused();
@@ -988,8 +1009,9 @@ int update_hook(::Ctx*, uint64_t, void*) {
     if (should_pause()) {
         const bool unfoc_start = st.window && !platform::focused();
         const bool ext_start = !overlay_visible && !unfoc_start && st.window && st.settings.fastboot.pause_unfocused && external_pause_active();
+        const bool pad_pause = pcux::pause_held() && !overlay_visible;
         NXLOG_I(kTag, "pause: entering runtime pause (%s)",
-                overlay_visible ? "F1 menu open" : (ext_start ? "Steam menu / external" : (unfoc_start ? "window unfocused" : "other")));
+                pad_pause ? "controller disconnected" : overlay_visible ? "F1 menu open" : (ext_start ? "Steam menu / external" : (unfoc_start ? "window unfocused" : "other")));
         st.engine->release_all(now);
         kernel::set_paused(true, GetCurrentThreadId());
         audio::set_paused(true);
@@ -1033,6 +1055,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
                 for (size_t i = 0; i < got; ++i) handle_event(pbuf[i], pnow);
             }
             if (st.overlay && st.overlay->blocks_game()) poll_pads(pnow);
+            service_pcux(st, pnow);
             const uint64_t t_ms = SDL_GetTicks();
             if (t_ms - last_present_ms >= 16) {
                 last_present_ms = t_ms;
@@ -1047,6 +1070,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
         st.limiter.reset_schedule();
         NXLOG_I(kTag, "pause: resumed");
     }
+    service_pcux(st, now);
 
     if (st.window) {
         platform::set_text_input(st.overlay && st.overlay->keyboard_open());   // typed text for the on-screen keyboard only
@@ -1376,6 +1400,76 @@ public:
 };
 Host g_host;
 
+// Shortcuts, the keypad pointer, Discord, the window position and the disconnect pause. The decisions sit in pcux; this only applies them.
+void service_pcux(G& st, uint64_t now) {
+    // A rebind left running when the menu closes would swallow the next key in the game.
+    if (!(st.overlay && st.overlay->blocks_game()) && st.capture_state.load() != 0) {
+        std::lock_guard<std::mutex> lk(st.cap_mu);
+        st.cap_have = false;
+        st.capture_state.store(0);
+    }
+    pcux::after_pads(now);
+    const bool windowed = st.window && platform::fullscreen_mode() == platform::FullscreenMode::Windowed;
+    const bool borderless = st.window && platform::fullscreen_mode() == platform::FullscreenMode::Borderless;
+    pcux::frame(now, borderless, windowed);
+    if (const int kind = pcux::take_prompt_kind(); kind >= 0) {
+        st.last_dev = LastDevice::Pad;
+        st.last_pad_kind = kind;
+    }
+    if (pcux::take_fullscreen()) {
+        toggle_fullscreen();
+        pcux::announce(window_mode_name(platform::fullscreen_mode()));
+    }
+    if (pcux::take_mute_toggle()) apply_unfocused_mute();
+    if (const int steps = pcux::take_volume_steps()) {
+        Settings s = g_host.settings();
+        s.audio.volume = std::clamp(s.audio.volume + steps * 0.05, 0.0, 2.0);
+        g_host.apply(s);
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "Volume %d%%", static_cast<int>(std::lround(s.audio.volume * 100.0)));
+        pcux::announce(buf);
+    }
+    if (pcux::take_prompt_cycle()) {
+        Settings s = g_host.settings();
+        int n = static_cast<int>(s.prompts.style) + 1;
+        if (n >= kPromptStyleCount) n = 0;
+        s.prompts.style = static_cast<PromptStyle>(n);
+        g_host.apply(s);
+        pcux::announce(prompt_style_name(s.prompts.style));
+    }
+    char path[260];
+    if (pcux::take_screenshot(path, static_cast<int>(sizeof path)) && st.renderer) st.renderer->request_screenshot(path);
+    float dx = 0, dy = 0;
+    bool left = false, right = false;
+    pcux::take_pointer(now, &dx, &dy, &left, &right);
+    const bool menu = st.overlay && st.overlay->blocks_game();
+    if (!menu && st.window && !platform::relative_mouse() && (dx != 0.f || dy != 0.f)) {
+        st.mouse_x += dx;
+        st.mouse_y += dy;
+        platform::warp_mouse(st.mouse_x, st.mouse_y);
+    }
+    if (!menu && (left || right)) {
+        input::Event down;
+        down.type = input::EventType::MouseButtonDown;
+        down.u.button.button = left ? 1 : 3;
+        down.u.button.clicks = 1;
+        down.u.button.x = st.mouse_x;
+        down.u.button.y = st.mouse_y;
+        input::Event up = down;
+        up.type = input::EventType::MouseButtonUp;
+        input::queue_push(down);
+        input::queue_push(up);
+        if (left && right) {
+            down.u.button.button = 3;
+            up.u.button.button = 3;
+            input::queue_push(down);
+            input::queue_push(up);
+        }
+    }
+    if (!kernel::is_paused() && st.window && pcux::cursor_managed() && !platform::relative_mouse())
+        platform::set_cursor_visible(!pcux::cursor_hidden());
+}
+
 void toggle_fps_counter() {
     Settings s = g_host.settings();
     s.fps.show = !s.fps.show;
@@ -1639,6 +1733,7 @@ bool start(const StartOptions& opt) {
     // game waits for it (keyboard_service; also headless with swkbd_prompt = force, which has an overlay and no window)
     if (st.window || st.overlay) svc_set_busy_hook(&busy_pump);
     kernel::set_blocked_hook(GetCurrentThreadId(), &keyboard_service);
+    if (st.window) pcux::boot(st.settings.display.monitor <= 0);
     if (st.window && st.settings.display.monitor > 0) platform::move_to_display(st.settings.display.monitor);
     if (st.window) st.last_display_id = platform::window_display_id();
     // The window starts windowed: also call this for "windowed" where that is not allowed. The saved setting is left as it is.
@@ -1669,6 +1764,7 @@ bool start(const StartOptions& opt) {
 
 void stop() {
     G& st = g();
+    pcux::shutdown();
     if (!st.started) return;
     audio::set_paused(false);
     kernel::set_paused(false);
