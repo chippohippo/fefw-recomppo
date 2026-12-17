@@ -169,6 +169,9 @@ void note_pipeline_created(double ms, const char* what);   // counters and the d
 bool pipeline_cache_dirty();
 void pipeline_cache_save();
 void pipeline_cache_flush();
+// Starts reading [nvn] pipeline_cache on a background thread. The Vulkan cache object is still created on the first
+// pipeline, from those bytes if the read has finished. Idempotent. No-op when [nvn] pipeline_cache_preload is false.
+void pipeline_cache_preload();
 
 // ---- prewarm (nvn_prewarm.cpp) ----------------------------------------------------------------------------------------------
 // Every pipeline that had to be created at a draw is recorded in a key file ([nvn] pipeline_keys). The next run compiles the recorded

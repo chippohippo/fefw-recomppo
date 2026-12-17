@@ -56,8 +56,8 @@ bool same(const PtrDesc& a, const PtrDesc& b) { return a.addr == b.addr && a.siz
 bool same(const BufDesc& a, const BufDesc& b) { return a.addr == b.addr && a.size == b.size && a.attr == b.attr; }
 bool same(const RecvDesc& a, const RecvDesc& b) { return a.addr == b.addr && a.size == b.size; }
 
-template <class T>
-bool same_list(const std::vector<T>& a, const std::vector<T>& b) {
+template <class A, class B>
+bool same_list(const A& a, const B& b) {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i)
         if (!same(a[i], b[i])) return false;
@@ -508,3 +508,21 @@ NXTEST(tipc_and_close_have_no_alignment_padding) {
     CHECK_EQ(p.pad_before, uint32_t{0});
     CHECK(p.raw.empty());
 }
+
+// A typical service request fits in the inline storage: no heap for the message itself.
+NXTEST(small_request_does_not_spill) {
+    const HipcVec* v = find_vec("request_u32_payload");
+    CHECK(v);
+    Message m;
+    std::string err;
+    CHECK(nxrt::hipc::parse(v->words, v->n_words, m, &err));
+    CHECK(!m.raw.spilled());
+    CHECK(!m.copy.spilled());
+    CHECK(!m.ptrs.spilled());
+    CHECK(!m.send.spilled());
+    Message big;
+    big.raw.assign(3000, std::uint8_t{1});
+    CHECK(big.raw.spilled());
+}
+
+}  // namespace

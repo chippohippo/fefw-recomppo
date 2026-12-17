@@ -56,7 +56,7 @@ bool make_plan(const Message& m, Plan& p, std::string* err) {
         if (d.size > kMaxPtrSize) return fail_(err, "X size above 16 bits");
         if (d.index > 15) return fail_(err, "X index above 4 bits");
     }
-    for (const std::vector<BufDesc>* list : {&m.send, &m.recv, &m.exch}) {
+    for (const SmallVec<BufDesc, 4>* list : {&m.send, &m.recv, &m.exch}) {
         for (const BufDesc& d : *list) {
             if (d.addr > kMaxAddr) return fail_(err, "A/B/W address above 39 bits");
             if (d.size > kMaxMapSize) return fail_(err, "A/B/W size above 36 bits");
@@ -90,7 +90,7 @@ bool make_plan(const Message& m, Plan& p, std::string* err) {
 }  // namespace
 
 bool parse(const uint32_t* words, size_t nwords, Message& out, std::string* err) {
-    out = Message{};
+    out.reset();
     if (err) err->clear();
     if (nwords < 2) return fail_(err, "message shorter than its 2-word header");
 
@@ -135,7 +135,7 @@ bool parse(const uint32_t* words, size_t nwords, Message& out, std::string* err)
     }
 
     if (nwords - pos < 3 * (n_a + n_b + n_w)) return fail_(err, "A/B/W descriptor list truncated");
-    auto read_map = [&](size_t count, std::vector<BufDesc>& dst) {
+    auto read_map = [&](size_t count, SmallVec<BufDesc, 4>& dst) {
         for (size_t i = 0; i < count; ++i, pos += 3) {
             const uint32_t w0 = words[pos];
             const uint32_t w1 = words[pos + 1];
@@ -187,8 +187,19 @@ size_t build(const Message& m, uint32_t* out, size_t cap_words, std::string* err
     }
 
     // Assemble in a byte buffer (zero-filled, so every padding word is zero), then copy out in one step.
-    std::vector<uint8_t> buf(p.total_words * 4, 0);
-    uint8_t* d = buf.data();
+    // A service reply is a few dozen bytes: keep it on the stack. Larger messages (the 4 KiB raw limit) spill once.
+    constexpr size_t kStackBytes = 512;
+    alignas(16) uint8_t stack[kStackBytes];
+    std::vector<uint8_t> heap;
+    const size_t bytes = p.total_words * 4;
+    uint8_t* d;
+    if (bytes <= kStackBytes) {
+        std::memset(stack, 0, bytes);
+        d = stack;
+    } else {
+        heap.assign(bytes, 0);
+        d = heap.data();
+    }
     put32(d, static_cast<uint32_t>(m.type) | (static_cast<uint32_t>(m.ptrs.size()) << 16) |
                  (static_cast<uint32_t>(m.send.size()) << 20) | (static_cast<uint32_t>(m.recv.size()) << 24) |
                  (static_cast<uint32_t>(m.exch.size()) << 28));
@@ -219,7 +230,7 @@ size_t build(const Message& m, uint32_t* out, size_t cap_words, std::string* err
         put32(d + pos + 4, static_cast<uint32_t>(x.addr));
         pos += 8;
     }
-    for (const std::vector<BufDesc>* list : {&m.send, &m.recv, &m.exch}) {
+    for (const SmallVec<BufDesc, 4>* list : {&m.send, &m.recv, &m.exch}) {
         for (const BufDesc& a : *list) {
             put32(d + pos, static_cast<uint32_t>(a.size));
             put32(d + pos + 4, static_cast<uint32_t>(a.addr));
@@ -247,7 +258,7 @@ size_t build(const Message& m, uint32_t* out, size_t cap_words, std::string* err
         pos += 8;
     }
 
-    std::memcpy(out, d, buf.size());
+    std::memcpy(out, d, bytes);
     return p.total_words;
 }
 

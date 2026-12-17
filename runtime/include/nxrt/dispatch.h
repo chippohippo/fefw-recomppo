@@ -50,6 +50,9 @@ void host_callback_restore(uint32_t flags);
 // Runs the lifted function or HLE thunk at `addr` on `c`; an unknown target is a guest trap (GUEST TRAP report, exception
 // 0xE0000001, handled by the crash handler).
 void dispatch_call(::Ctx* c, uint64_t addr);
+// The HLE half of dispatch_call, for host_import when the target is already known to be a thunk. Same counters, current
+// name, trace and frame-trace as dispatch_call. An address that is not a thunk traps.
+void dispatch_hle(::Ctx* c, uint64_t addr);
 [[noreturn]] void trap(const char* what, uint64_t addr);   // logs "GUEST TRAP: what (0xaddr)" and raises 0xE0000001
 
 }  // namespace nxrt

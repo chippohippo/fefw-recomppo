@@ -6,16 +6,27 @@
 // Pattern from smo-recomp runtime/core/hostrt.c (host_import with in_import bookkeeping, stx_diag, guest_trap / guest_unimpl).
 #include <windows.h>
 
+#include <bit>
 #include <cstdio>
 #include <mutex>
 #include <set>
 
+#include "nxrt/config.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
+#include "nxrt/memory.h"
 #include "nxrt/module.h"
 #include "nxrt/nxmodule.h"
 #include "nxrt/svc.h"
+
+// The main module's flat function table (core/dispatch.cpp). host_import calls a hit directly so the import does not
+// pay dispatch_call's hash probe. A zero entry, another module, or an HLE thunk still goes through the dispatcher.
+extern "C" {
+uint32_t* nx_fn_flat;
+uint64_t nx_fn_flat_n;
+uintptr_t nx_fn_flat_host;
+}
 
 namespace nxrt {
 namespace {
@@ -32,6 +43,9 @@ void call_indirect(Ctx* c, uint64_t addr) { nxrt::dispatch_call(c, addr); }
 // module. The registry (nxmodule.cpp) names the import and finds its target: a function another lifted module defines, else the HLE
 // handler or logging stub of that name.
 void host_import(Ctx* c, uint32_t import_id) {
+    // [hle] import_fast: skip dispatch_call's "is this a lifted function?" probe when the resolved address is already
+    // an HLE thunk, and call a main-module function through the flat table. false: every import goes through dispatch_call.
+    static const bool fast = nxrt::config_get_bool("hle", "import_fast", true);
     const char* name = nullptr;
     const uint64_t target = nxrt::import_resolve_named(import_id, &name);
     if (!target) {
@@ -44,7 +58,21 @@ void host_import(Ctx* c, uint32_t import_id) {
     const uint64_t saved_from = c->import_from;
     c->in_import = name;
     c->import_from = c->x[30] - 4;
-    nxrt::dispatch_call(c, target);
+    if (!fast) {
+        nxrt::dispatch_call(c, target);
+    } else if (target - nxrt::mem::kHleBase < nxrt::mem::kHleSize) {
+        nxrt::dispatch_hle(c, target);
+    } else {
+        const uint64_t i = std::rotr(target - nxrt::mem::kMainBase, 2);
+        bool called = false;
+        if (i < __atomic_load_n(&nx_fn_flat_n, __ATOMIC_ACQUIRE)) {
+            if (const uint32_t off = __atomic_load_n(&nx_fn_flat[i], __ATOMIC_ACQUIRE)) {
+                reinterpret_cast<nxrt::GuestFn>(nx_fn_flat_host + off)(c);
+                called = true;
+            }
+        }
+        if (!called) nxrt::dispatch_call(c, target);
+    }
     c->in_import = saved_name;
     c->import_from = saved_from;
 }

@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <io.h>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -26,6 +28,7 @@
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
+#include "nxrt/pipeline_cache_file.h"
 #include "nvn_enums.h"
 #include "nvn_format.h"
 #include "nvn_gpu_internal.h"
@@ -151,6 +154,71 @@ VkShaderStageFlagBits stage_bit(ShaderStage s) {
 std::mutex g_cache_mu;
 std::atomic<bool> g_cache_ready{false};
 
+// [nvn] pipeline_cache_preload: the file (hundreds of MB after shader preparation) is read on nvn-pipe-cache
+// while the game boots. vkCreatePipelineCache still runs on the first caller, which already used the device.
+struct CacheRead {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool started = false;
+    bool done = false;
+    std::vector<char> data;
+    double ms = 0;
+    std::thread th;
+};
+CacheRead g_cache_read;
+
+std::vector<char> read_pipeline_cache_file(const std::string& path, double* ms) {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<char> data;
+    auto finish = [&]() {
+        if (ms) *ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return std::move(data);
+    };
+    if (path.empty()) return finish();
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return finish();
+    if (_fseeki64(f, 0, SEEK_END) != 0) {
+        std::fclose(f);
+        return finish();
+    }
+    const long long len = _ftelli64(f);
+    if (_fseeki64(f, 0, SEEK_SET) != 0 || len <= 0) {
+        std::fclose(f);
+        return finish();
+    }
+    if (len > (2ll << 30)) {
+        NXLOG_W(kTag, "pipeline cache %s is %lld bytes (over 2 GiB): ignored", path.c_str(), len);
+        std::fclose(f);
+        return finish();
+    }
+    data.resize(static_cast<size_t>(len));
+    if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+    std::fclose(f);
+    return finish();
+}
+
+void preload_thread_main() {
+    log_set_thread_name("nvn-pipe-cache");
+    const std::string path = config_get_str("nvn", "pipeline_cache", "pipeline_cache.bin");
+    double ms = 0;
+    auto data = read_pipeline_cache_file(path, &ms);
+    NXLOG_I(kTag, "pipeline cache read ahead: %zu bytes in %.1f ms ([nvn] pipeline_cache_preload)", data.size(), ms);
+    std::lock_guard<std::mutex> lk(g_cache_read.mu);
+    g_cache_read.data = std::move(data);
+    g_cache_read.ms = ms;
+    g_cache_read.done = true;
+    g_cache_read.cv.notify_all();
+}
+
+void pipeline_cache_preload_join() {
+    std::thread th;
+    {
+        std::lock_guard<std::mutex> lk(g_cache_read.mu);
+        th = std::move(g_cache_read.th);
+    }
+    if (th.joinable()) th.join();
+}
+
 void ensure_cache() {
     if (g_cache_ready.load(std::memory_order_acquire)) return;
     std::lock_guard<std::mutex> lk(g_cache_mu);       // the prewarm workers and the render thread may get here together
@@ -158,28 +226,43 @@ void ensure_cache() {
     g_cache_tried = true;
     g_cache_path = config_get_str("nvn", "pipeline_cache", "pipeline_cache.bin");
     std::vector<char> data;
-    if (!g_cache_path.empty()) {
-        if (FILE* f = std::fopen(g_cache_path.c_str(), "rb")) {          // one read: the file can be hundreds of MB after a shader preparation
-            std::fseek(f, 0, SEEK_END);
-            const long len = std::ftell(f);
-            std::fseek(f, 0, SEEK_SET);
-            if (len > 0) {
-                data.resize(static_cast<size_t>(len));
-                if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
-            }
-            std::fclose(f);
+    double read_ms = 0;
+    bool preloaded = false;
+    {
+        std::unique_lock<std::mutex> rk(g_cache_read.mu);
+        if (g_cache_read.started) {
+            g_cache_read.cv.wait(rk, [] { return g_cache_read.done; });
+            data = std::move(g_cache_read.data);
+            read_ms = g_cache_read.ms;
+            preloaded = true;
+        }
+    }
+    if (!preloaded) data = read_pipeline_cache_file(g_cache_path, &read_ms);
+    static const bool check = config_get_bool("nvn", "pipeline_cache_check", true);
+    if (check && !data.empty()) {
+        const VkPhysicalDeviceProperties& props = device().properties();
+        const PipelineCacheFile st = pipeline_cache_file_status(data.data(), data.size(), props.vendorID, props.deviceID, props.pipelineCacheUUID);
+        if (st != PipelineCacheFile::Ok) {
+            NXLOG_W(kTag, "pipeline cache ignored (%s, %zu bytes from %s): a new cache will be written ([nvn] pipeline_cache_check)",
+                    pipeline_cache_file_name(st), data.size(), g_cache_path.c_str());
+            data.clear();
         }
     }
     g_cache_big = data.size() >= (64u << 20);
+    const auto t0 = std::chrono::steady_clock::now();
     VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     ci.initialDataSize = data.size();
     ci.pInitialData = data.empty() ? nullptr : data.data();
+    const size_t loaded = data.size();
     if (vkCreatePipelineCache(vkdev(), &ci, nullptr, &g_cache) != VK_SUCCESS) {
         ci.initialDataSize = 0;
         ci.pInitialData = nullptr;
         vkCreatePipelineCache(vkdev(), &ci, nullptr, &g_cache);
-    } else if (!data.empty()) {
-        NXLOG_I(kTag, "pipeline cache loaded: %zu bytes from %s", data.size(), g_cache_path.c_str());
+        if (loaded) NXLOG_W(kTag, "pipeline cache rejected by the driver (%zu bytes from %s): starting empty", loaded, g_cache_path.c_str());
+    } else if (loaded) {
+        const double create_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        NXLOG_I(kTag, "pipeline cache loaded: %zu bytes from %s in %.1f ms (file read %.1f ms%s)", loaded, g_cache_path.c_str(), create_ms, read_ms,
+                preloaded ? ", read ahead" : "");
     }
     g_cache_ready.store(true, std::memory_order_release);
 }
@@ -199,13 +282,23 @@ void save_cache() {
         data.resize(n);
         if (vkGetPipelineCacheData(vkdev(), g_cache, &n, data.data()) != VK_SUCCESS) return;
     }
-    // written to a temporary file and renamed, so a process that ends in the middle of it leaves the old cache intact
+    // written to a temporary file and renamed, so a process that ends in the middle of it leaves the old cache intact.
+    // [nvn] pipeline_cache_durable also commits the temp file before the rename, so a power loss cannot leave a torn cache
+    // that the next launch would have to reject (a full shader rebuild). Off by default: the commit is a stall on a hard disk.
     const std::string tmp = g_cache_path + ".tmp";
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        FILE* f = std::fopen(tmp.c_str(), "wb");
         if (!f) return;
-        f.write(data.data(), static_cast<std::streamsize>(n));
-        if (!f) return;
+        const size_t wr = std::fwrite(data.data(), 1, n, f);
+        const bool flushed = std::fflush(f) == 0;
+        static const bool durable = config_get_bool("nvn", "pipeline_cache_durable", false);
+        if (durable && wr == n && flushed) _commit(_fileno(f));
+        std::fclose(f);
+        if (wr != n || !flushed) {
+            std::error_code ec;
+            std::filesystem::remove(tmp, ec);
+            return;
+        }
     }
     std::error_code ec;
     std::filesystem::rename(tmp, g_cache_path, ec);
@@ -239,6 +332,14 @@ bool pipeline_cache_dirty() {
     return !g_cache_big || g_new_since_save.load(std::memory_order_relaxed) >= 3000;
 }
 void pipeline_cache_save() { save_cache(); }
+void pipeline_cache_preload() {
+    static const bool on = nxrt::config_get_bool("nvn", "pipeline_cache_preload", true);
+    if (!on) return;
+    std::lock_guard<std::mutex> lk(g_cache_read.mu);
+    if (g_cache_read.started) return;
+    g_cache_read.th = std::thread(preload_thread_main);
+    g_cache_read.started = true;
+}
 // The write at the end of a session: skipped when the cache is the big one of a preparation and little was added.
 void pipeline_cache_flush() {
     if (!g_cache_big || g_new_since_save.load(std::memory_order_relaxed) >= 300) save_cache();
@@ -2323,6 +2424,7 @@ uint64_t module_content_id(VkShaderModule m) {
 uint64_t pipelines_built_at_draw() { return g_built_at_draw.load(std::memory_order_relaxed); }
 
 void pipeline_shutdown() {
+    pipeline_cache_preload_join();
     VkDevice d = vkdev();
     prewarm_shutdown();
     gpl_stop();

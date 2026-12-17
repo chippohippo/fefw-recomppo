@@ -17,7 +17,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <new>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace nxrt::hipc {
@@ -31,21 +35,185 @@ struct PtrDesc { uint64_t addr = 0; uint32_t size = 0; uint32_t index = 0; };   
 struct BufDesc { uint64_t addr = 0; uint64_t size = 0; uint32_t attr = 0; };      // A / B / W
 struct RecvDesc { uint64_t addr = 0; uint32_t size = 0; };                         // receive list entry
 
+// A vector with room for N values in the object itself. Service messages are a handful of descriptors and a short raw
+// section; std::vector allocated on every one of them (about 4 heap calls and 100 ns for a buffer request, measured).
+// Counts past N spill to the heap, same as a vector. Trivial T only: the bytes are copied.
+template <class T, size_t N>
+class SmallVec {
+public:
+    static_assert(std::is_trivially_copyable<T>::value, "SmallVec stores trivial values");
+    static_assert(std::is_trivially_destructible<T>::value, "SmallVec does not destroy elements");
+    using value_type = T;
+
+    SmallVec() : n_(0), cap_(N), data_(nullptr) { data_ = inl(); }
+    SmallVec(const SmallVec& o) : SmallVec() { assign(o.begin(), o.end()); }
+    SmallVec(SmallVec&& o) noexcept : SmallVec() { take(o); }
+    ~SmallVec() { release(); }
+    SmallVec& operator=(const SmallVec& o) {
+        if (this != &o) assign(o.begin(), o.end());
+        return *this;
+    }
+    SmallVec& operator=(SmallVec&& o) noexcept {
+        if (this != &o) {
+            release();
+            data_ = inl();
+            n_ = 0;
+            cap_ = N;
+            take(o);
+        }
+        return *this;
+    }
+    template <class A>
+    SmallVec& operator=(const std::vector<T, A>& v) {
+        assign(v.data(), v.data() + v.size());
+        return *this;
+    }
+
+    void clear() { n_ = 0; }
+    bool empty() const { return n_ == 0; }
+    size_t size() const { return n_; }
+    bool spilled() const { return data_ != inl(); }
+    T* data() { return data_; }
+    const T* data() const { return data_; }
+    T& operator[](size_t i) { return data_[i]; }
+    const T& operator[](size_t i) const { return data_[i]; }
+    T* begin() { return data_; }
+    T* end() { return data_ + n_; }
+    const T* begin() const { return data_; }
+    const T* end() const { return data_ + n_; }
+
+    void push_back(const T& v) {
+        if (n_ == cap_) grow(n_ + 1);
+        data_[n_++] = v;
+    }
+    void assign(size_t n, const T& v) {
+        if (n > cap_) grow(n);
+        for (size_t i = 0; i < n; ++i) data_[i] = v;
+        n_ = n;
+    }
+    template <class It, class = std::enable_if_t<!std::is_integral<It>::value>>
+    void assign(It b, It e) {
+        if constexpr (std::is_pointer<It>::value) {
+            const size_t n = static_cast<size_t>(e - b);
+            if (n > cap_) grow(n);
+            if (n) std::memcpy(data_, b, n * sizeof(T));
+            n_ = n;
+        } else {
+            size_t n = 0;
+            for (It it = b; it != e; ++it) ++n;
+            if (n > cap_) grow(n);
+            size_t i = 0;
+            for (; b != e; ++b, ++i) data_[i] = *b;
+            n_ = n;
+        }
+    }
+    void resize(size_t n) { resize(n, T{}); }
+    void resize(size_t n, const T& fill) {
+        if (n > cap_) grow(n);
+        for (size_t i = n_; i < n; ++i) data_[i] = fill;
+        n_ = n;
+    }
+    template <class It, class = std::enable_if_t<!std::is_integral<It>::value>>
+    void insert(T* at, It b, It e) {
+        const size_t idx = static_cast<size_t>(at - data_);
+        size_t add = 0;
+        if constexpr (std::is_pointer<It>::value) add = static_cast<size_t>(e - b);
+        else for (It it = b; it != e; ++it) ++add;
+        if (!add) return;
+        if (n_ + add > cap_) grow(n_ + add);
+        if (idx < n_) std::memmove(data_ + idx + add, data_ + idx, (n_ - idx) * sizeof(T));
+        if constexpr (std::is_pointer<It>::value) {
+            if (add) std::memcpy(data_ + idx, b, add * sizeof(T));
+        } else {
+            size_t i = 0;
+            for (; b != e; ++b, ++i) data_[idx + i] = *b;
+        }
+        n_ += add;
+    }
+
+    bool operator==(const SmallVec& o) const {
+        if (n_ != o.n_) return false;
+        return n_ == 0 || std::memcmp(data_, o.data_, n_ * sizeof(T)) == 0;
+    }
+    bool operator!=(const SmallVec& o) const { return !(*this == o); }
+    template <class A>
+    bool operator==(const std::vector<T, A>& o) const {
+        if (n_ != o.size()) return false;
+        return n_ == 0 || std::memcmp(data_, o.data(), n_ * sizeof(T)) == 0;
+    }
+    template <class A>
+    bool operator!=(const std::vector<T, A>& o) const { return !(*this == o); }
+    operator std::vector<T>() const { return std::vector<T>(begin(), end()); }
+
+private:
+    T* inl() { return reinterpret_cast<T*>(inline_); }
+    const T* inl() const { return reinterpret_cast<const T*>(inline_); }
+    void release() {
+        if (data_ != inl()) ::operator delete(data_);
+    }
+    void grow(size_t need) {
+        size_t c = cap_ ? cap_ * 2 : N;
+        if (c < need) c = need;
+        T* p = static_cast<T*>(::operator new(c * sizeof(T)));
+        if (n_) std::memcpy(p, data_, n_ * sizeof(T));
+        release();
+        data_ = p;
+        cap_ = c;
+    }
+    void take(SmallVec& o) {
+        if (o.data_ != o.inl()) {
+            data_ = o.data_;
+            n_ = o.n_;
+            cap_ = o.cap_;
+            o.data_ = o.inl();
+            o.n_ = 0;
+            o.cap_ = N;
+        } else {
+            assign(o.begin(), o.end());
+            o.n_ = 0;
+        }
+    }
+
+    size_t n_, cap_;
+    T* data_;
+    alignas(T) unsigned char inline_[sizeof(T) * N];
+};
+
 struct Message {
     uint16_t type = 0;
     bool has_pid = false;
     uint64_t pid = 0;
-    std::vector<uint32_t> copy, move;           // handles
-    std::vector<PtrDesc> ptrs;                  // X
-    std::vector<BufDesc> send, recv, exch;      // A, B, W
+    SmallVec<uint32_t, 4> copy, move;           // handles
+    SmallVec<PtrDesc, 4> ptrs;                  // X
+    SmallVec<BufDesc, 4> send, recv, exch;      // A, B, W
     uint32_t recv_list_flags = 0;               // 0 none, 1 inline, 2 one buffer, n >= 3: n-2 buffers
-    std::vector<RecvDesc> recv_list;            // entries present after the raw data (flags >= 2)
+    SmallVec<RecvDesc, 4> recv_list;            // entries present after the raw data (flags >= 2)
     // Raw section. After hipc_parse: `raw` is everything after the leading alignment pad up to the end of the raw words
     // (so it includes the trailing pad and the out-pointer size array), `pad_before` the leading pad size in bytes.
     // For hipc_build: `raw` is the payload (CMIF header + data) and `out_ptr_sizes` the u16 array; the pads are generated.
-    std::vector<uint8_t> raw;
-    std::vector<uint16_t> out_ptr_sizes;
+    // 256 bytes covers a CMIF header plus a short payload without a heap allocation.
+    SmallVec<uint8_t, 256> raw;
+    SmallVec<uint16_t, 8> out_ptr_sizes;
     uint32_t pad_before = 0;
+
+    // Drops every field but keeps inline (and spilled) storage. parse() uses this instead of assigning a fresh message,
+    // so a reused message does not construct another 1 KB of descriptor storage.
+    void reset() {
+        type = 0;
+        has_pid = false;
+        pid = 0;
+        recv_list_flags = 0;
+        pad_before = 0;
+        copy.clear();
+        move.clear();
+        ptrs.clear();
+        send.clear();
+        recv.clear();
+        exch.clear();
+        recv_list.clear();
+        raw.clear();
+        out_ptr_sizes.clear();
+    }
 };
 
 // Number of header words and flags helpers.

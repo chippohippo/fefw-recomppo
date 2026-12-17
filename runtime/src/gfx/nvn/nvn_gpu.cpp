@@ -1836,6 +1836,7 @@ bool bring_up(gfx::Device& dev, gfx::Renderer* rend, FrameLimiter* limiter, bool
         run_on_render_thread([&] { gp->output_ok = gp->output.init(dev); });
         if (!gp->output_ok) NXLOG_W(kTag, "output pass (HDR, FSR 1) failed to initialise: those extras are off");
     }
+    pipeline_cache_preload();   // [nvn] pipeline_cache_preload: overlap the cache file read with boot, before the first pipeline
     NXLOG_I(kTag, "NVN back end up on %s (%u submission slots, timeline semaphore, host-memory import %s)", dev.properties().deviceName, kSlots,
             dev.features().external_memory_host ? "available" : "NOT available");
     set_session_note("gpu", dev.properties().deviceName);   // repeated in the periodic "session:" line (nxrt/runtime.h)

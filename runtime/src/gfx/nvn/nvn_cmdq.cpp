@@ -45,6 +45,20 @@ static_assert(sizeof(Hdr) == 16, "record header");
 
 constexpr size_t kRingBytes = size_t{32} << 20;
 
+uint64_t tsc_per_us() {
+    // One short measurement: the old spin counted TSC cycles and called them microseconds at 4 GHz, so a 2 GHz
+    // handheld spun twice as long and a 5 GHz desktop half as long.
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&a);
+    const uint64_t t0 = __rdtsc();
+    const int64_t ticks = f.QuadPart / 500;   // about 2 ms
+    do { QueryPerformanceCounter(&b); } while (b.QuadPart - a.QuadPart < ticks);
+    const uint64_t dt = __rdtsc() - t0;
+    const uint64_t us = static_cast<uint64_t>(b.QuadPart - a.QuadPart) * 1000000ull / static_cast<uint64_t>(f.QuadPart);
+    return us ? dt / us : 4000ull;
+}
+
 struct Queue {
     uint8_t* mem = nullptr;
     uint64_t head = 0;                        // producer: bytes written
@@ -56,6 +70,8 @@ struct Queue {
     alignas(64) std::atomic<uint32_t> sleeping{0};
     std::atomic<uint32_t> active{0};          // a Scope is open: the worker spins between records instead of sleeping
     std::atomic<bool> stop{false};
+    uint64_t spin_active = 400000;            // TSC counts: while a Scope is open, and while it is not
+    uint64_t spin_idle = 40000;
     std::thread th;
     // stats (producer side; the worker's busy time is its own)
     uint64_t records = 0, bytes = 0, syncs = 0, sync_ns = 0, fallbacks = 0, full_waits = 0;
@@ -140,8 +156,8 @@ void worker_main() {
             if (q.stop.load()) break;
             // idle: spin a little (inside a Scope the next record is usually a microsecond away), then sleep until a record or a Scope comes
             const uint64_t t0 = __rdtsc();
-            const uint64_t spin = q.active.load(std::memory_order_relaxed) ? 400000ull : 40000ull;   // ~100 us / ~10 us at ~4 GHz
-            while ((p = q.pub.load(std::memory_order_acquire)) == t && __rdtsc() - t0 < spin) _mm_pause();
+            const uint64_t spin = q.active.load(std::memory_order_relaxed) ? q.spin_active : q.spin_idle;
+            while (spin && (p = q.pub.load(std::memory_order_acquire)) == t && __rdtsc() - t0 < spin) _mm_pause();
             if (p == t) {
                 q.sleeping.store(1, std::memory_order_seq_cst);
                 if (q.pub.load(std::memory_order_seq_cst) == t && !q.stop.load()) WaitOnAddress(&q.pub, &t, sizeof t, 5);
@@ -702,6 +718,21 @@ void install() {
     q.head = q.rec_start = q.tail_seen = 0;
     q.unpublished = 0;
     g_batch = static_cast<uint32_t>(std::clamp<int64_t>(config_get_int("nvn", "replay_batch", 16), 1, 256));
+    // [nvn] replay_spin_legacy keeps the old fixed cycle counts (~100 us / ~10 us only at 4 GHz). Otherwise the
+    // counts are real microseconds ([nvn] replay_spin_us while a submission is open, replay_idle_us between them).
+    if (config_get_bool("nvn", "replay_spin_legacy", false)) {
+        q.spin_active = 400000;
+        q.spin_idle = 40000;
+        NXLOG_I(kTag, "replay spin: legacy cycle counts (400000 / 40000)");
+    } else {
+        const uint64_t per_us = tsc_per_us();
+        const int64_t active_us = std::clamp<int64_t>(config_get_int("nvn", "replay_spin_us", 100), 0, 1000);
+        const int64_t idle_us = std::clamp<int64_t>(config_get_int("nvn", "replay_idle_us", 10), 0, 1000);
+        q.spin_active = per_us * static_cast<uint64_t>(active_us);
+        q.spin_idle = per_us * static_cast<uint64_t>(idle_us);
+        NXLOG_I(kTag, "replay spin: %lld us while recording, %lld us idle (~%llu cycles/us)", static_cast<long long>(active_us),
+                static_cast<long long>(idle_us), static_cast<unsigned long long>(per_us));
+    }
     q.pub.store(0);
     q.tail.store(0);
     q.stop.store(false);

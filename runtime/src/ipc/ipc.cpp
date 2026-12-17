@@ -77,22 +77,24 @@ void count_request(Service& s) {
     st.stub = s.is_stub();
 }
 
-uint32_t rd16(const std::vector<uint8_t>& v, size_t off) {
+template <class V>
+uint32_t rd16(const V& v, size_t off) {
     if (off + 2 > v.size()) return 0;
     uint16_t x;
     std::memcpy(&x, v.data() + off, 2);
     return x;
 }
 
-uint32_t rd32(const std::vector<uint8_t>& v, size_t off) {
+template <class V>
+uint32_t rd32(const V& v, size_t off) {
     if (off + 4 > v.size()) return 0;
     uint32_t x;
     std::memcpy(&x, v.data() + off, 4);
     return x;
 }
 
-template <class T>
-void push_raw(std::vector<uint8_t>& v, T x) {
+template <class V, class T>
+void push_raw(V& v, T x) {
     const size_t o = v.size();
     v.resize(o + sizeof(T));
     std::memcpy(v.data() + o, &x, sizeof(T));

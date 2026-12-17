@@ -3,7 +3,9 @@
 #include <windows.h>
 
 #include "nxrt/kernel.h"
+#include "nxrt/config.h"
 #include "nxrt/game.h"
+#include "nxrt/qpc_scale.h"
 #include "nxrt/tt.h"
 #include "kernel_internal.h"
 
@@ -56,10 +58,36 @@ uint64_t guest_qpc() {
     }
 }
 
+// [kernel] tick_scale: floor(ticks * numer / freq) without two divisions on every read. Identical to the split
+// formula for every value that does not overflow it (checked when the scale is built; a mismatch keeps the divisions).
+bool tick_scale_on() {
+    static const bool on = nxrt::config_get_bool("kernel", "tick_scale", true);
+    return on;
+}
+uint64_t scale_qpc(uint64_t v, uint64_t numer) {
+    if (!tick_scale_on()) return qpc_scale_slow(v, numer, qpc_freq());
+    // One scale per numerator. The QPC frequency does not change for the life of the process.
+    if (numer == 1000000000ull) {
+        static const QpcScale s = make_qpc_scale(1000000000ull, qpc_freq());
+        return s.apply(v);
+    }
+    if (numer == 1000ull) {
+        static const QpcScale s = make_qpc_scale(1000ull, qpc_freq());
+        return s.apply(v);
+    }
+    if (numer == kTickHzSwitch1) {
+        static const QpcScale s = make_qpc_scale(kTickHzSwitch1, qpc_freq());
+        return s.apply(v);
+    }
+    if (numer == kTickHzSwitch2) {
+        static const QpcScale s = make_qpc_scale(kTickHzSwitch2, qpc_freq());
+        return s.apply(v);
+    }
+    return qpc_scale_slow(v, numer, qpc_freq());
+}
+
 uint64_t guest_ns() {
-    const uint64_t v = guest_qpc();
-    const uint64_t freq = qpc_freq();
-    return (v / freq) * 1000000000ull + (v % freq) * 1000000000ull / freq;
+    return scale_qpc(guest_qpc(), 1000000000ull);
 }
 
 uint64_t paused_qpc() {
@@ -127,23 +155,12 @@ uint64_t tick_hz() {
 
 uint64_t system_tick() {
     if (uint64_t vt; tt::virtual_tick(&vt)) return vt;      // deterministic mode: the virtual clock (test tooling)
-    const uint64_t freq = qpc_freq();
-    const uint64_t v = guest_qpc();
-    const uint64_t hz = tick_hz();
-    return (v / freq) * hz + (v % freq) * hz / freq;     // split so the multiplication cannot overflow
+    return scale_qpc(guest_qpc(), tick_hz());
 }
 
-uint64_t unpaused_ms() {
-    const uint64_t v = guest_qpc();
-    const uint64_t freq = qpc_freq();
-    return (v / freq) * 1000ull + (v % freq) * 1000ull / freq;
-}
+uint64_t unpaused_ms() { return scale_qpc(guest_qpc(), 1000ull); }
 
-uint64_t paused_ns() {
-    const uint64_t v = paused_qpc();
-    const uint64_t freq = qpc_freq();
-    return (v / freq) * 1000000000ull + (v % freq) * 1000000000ull / freq;
-}
+uint64_t paused_ns() { return scale_qpc(paused_qpc(), 1000000000ull); }
 
 // SleepThread takes nanoseconds and the console timer is good to a few microseconds. Sleep() counts whole milliseconds on a
 // 1 ms or 15.6 ms grid, so the wait runs on a high-resolution waitable timer (100 ns units); Sleep() is only the fallback.

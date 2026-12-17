@@ -188,7 +188,36 @@ struct GameSvcTimer {
 }
 void svc_set_busy_hook(void (*fn)()) { g_busy_hook.store(fn, std::memory_order_release); }
 
+// The common SVC: not a wait-site log, not a frame trace, not the scripted svc source. Same handler, counter, processor
+// note and pause checks as the full path. Hitch timing still wraps the call on the game's presenting thread.
+void svc_run(::Ctx* c, uint32_t number, uint64_t pc) {
+    if (kernel::KThread* self = kernel::current_thread())
+        self->last_proc.store(static_cast<int>(GetCurrentProcessorNumber()), std::memory_order_relaxed);
+    if (auto fn = g_busy_hook.load(std::memory_order_relaxed)) fn();
+    SvcHandler h = svc_handler(number);
+    if (number < kSvcCount) g_calls.add(number);
+    if (!h) {
+        report_unknown(c, number, pc);
+        c->x[0] = kernel::kNotImplemented;
+        return;
+    }
+    h(c);
+    if (kernel::is_paused()) kernel::wait_if_paused();
+}
+
 void svc_dispatch(::Ctx* c, uint32_t number, uint64_t pc) {
+    static const bool fast = config_get_bool("svc", "fast_dispatch", true);
+    static const bool sites = wait_sites_on();
+    if (fast && !sites && !ft::on() && !tt::detail::svc_every.load(std::memory_order_relaxed)) {
+        if (kernel::is_paused()) kernel::wait_if_paused();
+        if (hitch_on_game_present_thread()) {
+            GameSvcTimer game_timer(number);
+            svc_run(c, number, pc);
+        } else {
+            svc_run(c, number, pc);
+        }
+        return;
+    }
     if (kernel::is_paused()) kernel::wait_if_paused();
     GameSvcTimer game_timer(number);
     if (kernel::KThread* self = kernel::current_thread()) self->last_proc.store(static_cast<int>(GetCurrentProcessorNumber()), std::memory_order_relaxed);   // the starvation line
