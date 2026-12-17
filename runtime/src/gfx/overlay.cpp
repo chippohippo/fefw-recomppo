@@ -289,6 +289,8 @@ struct Overlay::Impl {
     std::mutex mu;                    // guards the ImGui context: events arrive on the game's main thread, drawing happens on the presenting thread
     int toggle_sc = SDL_SCANCODE_F1;
     int trace_sc = SDL_SCANCODE_UNKNOWN;   // [gfx] trace_key: trace the next frame (draws, shaders, targets) into the log
+    int extra_sc = 0;                      // SAVEEDIT: a second hotkey (0 = none); it never reaches the game
+    std::function<void()> extra_fn;
     bool restore_relative = false;
     std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
     uint64_t drawn = 0;
@@ -726,6 +728,10 @@ bool Overlay::visible() const { return impl_->visible; }
 void Overlay::toggle() { set_visible(!impl_->visible); }
 int Overlay::toggle_scancode() const { return impl_->toggle_sc; }
 void Overlay::set_toggle_scancode(int sc) { impl_->toggle_sc = sc; }
+void Overlay::set_extra_key(int scancode, std::function<void()> fn) {
+    impl_->extra_sc = scancode;
+    impl_->extra_fn = std::move(fn);
+}
 uint64_t Overlay::frames_drawn() const { return impl_->drawn; }
 
 void Overlay::set_pointer(bool show, float x, float y, bool in_screenshots) {
@@ -1122,6 +1128,11 @@ bool Overlay::handle_event(const input::Event& e) {
     if ((e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.toggle_sc) {
         if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle();
         return true;   // the toggle key never reaches the game (press, repeat and release)
+    }
+    // SAVEEDIT: the save editor's own key. It is swallowed only when a game registered one.
+    if (s.extra_sc != 0 && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.extra_sc) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat) && s.extra_fn) s.extra_fn();
+        return true;
     }
     const bool kb = s.kb_poll();
     if (kb && (e.type == EventType::KeyDown || e.type == EventType::KeyUp || e.type == EventType::Text)) return s.kb_key_event(e);

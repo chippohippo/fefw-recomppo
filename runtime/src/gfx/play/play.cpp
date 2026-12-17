@@ -1620,6 +1620,7 @@ bool start(const StartOptions& opt) {
                 if (const GamePlay* gp = game_play(); gp && gp->settings_menu) {   // the game's own menu (GamePlay::settings_menu)
                     gfx::Overlay* ov = st.overlay.get();
                     st.overlay->set_menu([gp, ov] { gp->settings_menu(g_host, *ov); });
+                    if (gp->bind_overlay) gp->bind_overlay(*st.overlay);   // SAVEEDIT: the save editor's hotkey, when the game has one
                 } else {
                     st.overlay->add_panel("Settings", [] { draw_settings_page(g_host); });
                 }

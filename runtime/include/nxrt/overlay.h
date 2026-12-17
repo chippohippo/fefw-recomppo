@@ -43,6 +43,9 @@ public:
     void toggle();
     int toggle_scancode() const;             // SDL scancode of the toggle key
     void set_toggle_scancode(int sc);
+    // A second key that never reaches the game (the save editor). scancode 0 clears it. fn runs on the key-down, not on a repeat.
+    // SAVEEDIT: kept on the overlay so a game can open its own window without taking the F1 settings key.
+    void set_extra_key(int scancode, std::function<void()> fn);
     // The on-screen keyboard (the software keyboard applet's question, services_api.h swkbdui): drawn over the game whenever a question is
     // open, menu or not (the menu is not drawn meanwhile). While it is up it takes the keyboard, the mouse and the pad (handle_event returns
     // true for them). Physical keys type into it (needs SDL text input: platform::set_text_input), Enter answers, Escape cancels; the mouse
