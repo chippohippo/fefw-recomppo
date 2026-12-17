@@ -176,6 +176,13 @@ MouseInfo mouse_info();
 constexpr size_t kMaxFontBytes = 64ull << 20;
 bool decompress_zst(const std::vector<uint8_t>& comp, std::vector<uint8_t>& out, size_t max_bytes = kMaxFontBytes);
 
+// fefw_qol.cpp: optional gameplay pace ([qol], all off). File edits register with qol_install, before the RomFS is built;
+// map hooks register with qol_install_maps, after the cursor's own step hook. qol_apply_step runs inside the time-manager step.
+void qol_install(uint64_t base);
+void qol_install_maps(uint64_t base);
+void qol_remove();
+void qol_apply_step(float* step, float period);
+
 // fefw_prompts.cpp: the button glyphs of the game's text follow the controller in use ([prompts] style; notes/prompts.md)
 void prompts_install(play::GameHost* host);
 void prompts_remove();
