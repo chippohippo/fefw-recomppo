@@ -28,6 +28,7 @@
 #include <imgui_internal.h>
 
 #include "nxrt/config.h"
+#include "nxrt/features.h"
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
 #include "nxrt/menu_i18n.h"
@@ -39,6 +40,7 @@
 #include "nxrt/rtl_text.h"
 #include "nxrt/services_api.h"
 #include "extras/framegen.h"
+#include "feature_menu.h"
 #include "extras/overlay_composite.h"
 #include "fps_stats.h"
 
@@ -286,8 +288,10 @@ struct Overlay::Impl {
     float ui_scale = 0.f;             // 0: not applied yet
     bool backend_ready = false;
     std::atomic<bool> visible{false};
+    std::atomic<bool> features_open{false};   // the mod menu (F3), drawn instead of the settings menu while visible
     std::mutex mu;                    // guards the ImGui context: events arrive on the game's main thread, drawing happens on the presenting thread
     int toggle_sc = SDL_SCANCODE_F1;
+    int features_sc = SDL_SCANCODE_UNKNOWN;   // [mods] menu_key, default F3; UNKNOWN when the mod menu key is off
     int trace_sc = SDL_SCANCODE_UNKNOWN;   // [gfx] trace_key: trace the next frame (draws, shaders, targets) into the log
     bool restore_relative = false;
     std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
@@ -398,6 +402,10 @@ void Overlay::Impl::build_ui() {
 }
 
 void Overlay::Impl::build_ui_inner() {
+    if (features_open.load(std::memory_order_relaxed)) {
+        if (draw_feature_menu()) want_hide.store(true);
+        return;
+    }
     if (menu) {
         menu();
         return;
@@ -515,6 +523,36 @@ void Overlay::Impl::update_scale(const VkExtent2D& extent) {
     style.FontScaleDpi = want;
 }
 
+bool same_key_name(const std::string& a, const char* b) {
+    size_t i = 0;
+    for (; b[i]; ++i) {
+        if (i >= a.size()) return false;
+        const unsigned char ca = static_cast<unsigned char>(a[i]);
+        const unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (std::tolower(ca) != std::tolower(cb)) return false;
+    }
+    return i == a.size();
+}
+
+// [mods] menu_key. "none" or empty turns the mod menu key off. A name SDL does not know, or the settings key, falls back to F3
+// (F4 when that is the settings key) so the two menus never share a key.
+int mod_menu_scancode(int settings_sc) {
+    const std::string key = config_get_str("mods", "menu_key", "F3");
+    if (key.empty() || same_key_name(key, "none")) return SDL_SCANCODE_UNKNOWN;
+    SDL_Scancode sc = SDL_GetScancodeFromName(key.c_str());
+    if (sc == SDL_SCANCODE_UNKNOWN) {
+        NXLOG_W(kTag, "unknown [mods] menu_key '%s': using F3", key.c_str());
+        sc = SDL_SCANCODE_F3;
+    }
+    if (sc == settings_sc) {
+        const SDL_Scancode alt = settings_sc == SDL_SCANCODE_F3 ? SDL_SCANCODE_F4 : SDL_SCANCODE_F3;
+        const std::string alt_name = SDL_GetScancodeName(alt);
+        NXLOG_W(kTag, "[mods] menu_key is the settings key; the mod menu uses %s", alt_name.c_str());
+        sc = alt;
+    }
+    return sc;
+}
+
 std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error) {
     if (!ctx.device || !ctx.renderer) {
         if (error) *error = "overlay needs a device and a renderer";
@@ -537,6 +575,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
     const std::string key = config_get_str("gfx", "overlay_key", "F1");
     if (const SDL_Scancode sc = SDL_GetScancodeFromName(key.c_str()); sc != SDL_SCANCODE_UNKNOWN) s.toggle_sc = sc;
     else NXLOG_W(kTag, "unknown [gfx] overlay_key '%s': using F1", key.c_str());
+    s.features_sc = mod_menu_scancode(s.toggle_sc);
     {   // [gfx] trace_key: empty = off
         const std::string tk = config_get_str("gfx", "trace_key", "");
         if (!tk.empty()) {
@@ -685,7 +724,9 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
         return nullptr;
     }
     s.backend_ready = true;
-    NXLOG_I(kTag, "overlay ready (toggle key %s)", SDL_GetScancodeName(static_cast<SDL_Scancode>(s.toggle_sc)));
+    const std::string settings_key = SDL_GetScancodeName(static_cast<SDL_Scancode>(s.toggle_sc));
+    const std::string mod_key = s.features_sc == SDL_SCANCODE_UNKNOWN ? std::string("off") : SDL_GetScancodeName(static_cast<SDL_Scancode>(s.features_sc));
+    NXLOG_I(kTag, "overlay ready (toggle key %s, mod menu %s)", settings_key.c_str(), mod_key.c_str());
     return o;
 }
 
@@ -700,6 +741,7 @@ Overlay::~Overlay() {
 
 void Overlay::set_visible(bool v) {
     Impl& s = *impl_;
+    if (!v) s.features_open.store(false, std::memory_order_relaxed);
     if (s.visible == v) return;
     s.visible = v;
     if (v) {
@@ -1119,8 +1161,30 @@ bool Overlay::handle_event(const input::Event& e) {
         }
         return true;
     }
+    if (s.features_sc != SDL_SCANCODE_UNKNOWN && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.features_sc) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) {
+            if (s.visible.load(std::memory_order_relaxed) && s.features_open.load(std::memory_order_relaxed)) {
+                s.features_open.store(false, std::memory_order_relaxed);
+                set_visible(false);
+                NXLOG_I(kTag, "mod menu hidden");
+            } else {
+                features::invalidate_mods();
+                s.features_open.store(true, std::memory_order_relaxed);
+                if (!s.visible.load(std::memory_order_relaxed)) set_visible(true);
+                NXLOG_I(kTag, "mod menu shown");
+            }
+        }
+        return true;   // the mod menu key never reaches the game
+    }
     if ((e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.toggle_sc) {
-        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle();
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) {
+            if (s.features_open.load(std::memory_order_relaxed) && s.visible.load(std::memory_order_relaxed)) {
+                s.features_open.store(false, std::memory_order_relaxed);   // F1 returns to the settings menu
+                NXLOG_I(kTag, "mod menu closed");
+            } else {
+                toggle();
+            }
+        }
         return true;   // the toggle key never reaches the game (press, repeat and release)
     }
     const bool kb = s.kb_poll();
