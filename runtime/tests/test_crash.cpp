@@ -470,6 +470,9 @@ NXTEST(guest_heap_fault_reports_protection_and_owner) {
     CHECK(has(rep, "committed=1 class=3")); // guest RW, host guard
     CHECK(has(rep, "owner=test compute"));
     CHECK(has(rep, "prot=1 valid=1 guard=1"));
+    mem::ww::region_destroy(r);
+    mem::shutdown();
+}
 
 NXTEST(minidump_off_by_default_and_roundtrip) {
     nxrt::config_clear();
@@ -499,7 +502,4 @@ NXTEST(minidump_off_by_default_and_roundtrip) {
     CHECK(std::memcmp(magic, "MDMP", 4) == 0);
     std::remove(path.c_str());
     nxrt::config_clear();
-}
-    mem::ww::region_destroy(r);
-    mem::shutdown();
 }
