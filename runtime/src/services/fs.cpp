@@ -6,6 +6,7 @@
 //   * Save data: account, device and cache saves live in folders under [fs] save_dir (default %APPDATA%\<game save_folder>\save, nxrt/game.h; MPRRecomp for Metroid Prime Remastered) with the journal
 //     semantics of fs_volume.h: writes are invisible to the committed state until IFileSystem::Commit.
 //   * Mods: the RomFS mods under [fs] mods (installed_mods(), services_internal.h) are laid over that image (LayeredFS style).
+//     [mods] profile other than all (nxrt/features.h) loads only the mods and data folders that profile names.
 //   * Add-on content: OpenDataStorageByDataId serves the RomFS of the DLC the player supplied from their own dump ([aoc] dir, default
 //     game/dlc; installed_aoc() in services_internal.h).
 //   * SD card, game card, BIS: absent (the results of a console without them).
@@ -35,6 +36,7 @@
 #include "nxrt/nup.h"
 #include "fs_volume.h"
 #include "nxrt/config.h"
+#include "nxrt/features.h"
 #include "nxrt/diag.h"
 #include "nxrt/game.h"
 #include "nxrt/gauge.h"
@@ -470,33 +472,21 @@ std::shared_ptr<Service> make_storage_rom(std::shared_ptr<fs::RomfsImage> img) {
     });
 }
 
-// An emulator's code patches in a mod's exefs/ (.ips, .pchtxt, ...): anything but the DLLs mods_dll.cpp loads and the hook
-// site lists (.sites) Set up reads for them
-bool has_exefs_patches(const RomfsMod& m) {
-    std::error_code ec;
-    for (const stdfs::directory_entry& e : stdfs::directory_iterator(stdfs::u8path(m.exefs), ec)) {
-        if (!e.is_regular_file(ec)) continue;
-        std::wstring ext = e.path().extension().wstring();
-        std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
-        if (ext != L".dll" && ext != L".sites") return true;
-    }
-    return false;
-}
-
 std::shared_ptr<fs::RomfsImage> rom_image() {
+    // Before the filesystem lock: a Live callback may itself read a file, and play::start has usually already done this.
+    features::apply_startup();
     std::lock_guard<std::mutex> lk(st().mu);
     if (st().rom) return st().rom;
     if (st().rom_failed) return nullptr;
     auto img = std::make_shared<fs::RomfsImage>();
     std::string err;
     const std::string dir = romfs_dir();
+    if (!features::loads_every_mod())
+        NXLOG_I("mods", "mod profile '%s': only the RomFS mods and data folders it names are loaded", features::active_profile().c_str());
     std::vector<std::string> overlays;
-    for (const RomfsMod& m : installed_mods()) {
-        if (m.has_exefs && has_exefs_patches(m)) NXLOG_I("mods", "%s: exefs patches are applied by Set up (fefw_build.py), not at start-up", m.name.c_str());
-        if (!m.romfs.empty()) {
-            NXLOG_I("mods", "%s: RomFS from %s", m.name.c_str(), m.romfs.c_str());
-            overlays.push_back(m.romfs);
-        }
+    for (const features::Mount& m : features::active_mounts()) {
+        NXLOG_I("mods", "%s: %s from %s", m.name.c_str(), m.data ? "data" : "RomFS", m.host_dir.c_str());
+        overlays.push_back(m.host_dir);
     }
     // code mods' file edits (nxrt/mod_api.h edit_file): applied to the tree with the RomFS mods laid over it
     fs::RomfsEdits edits;

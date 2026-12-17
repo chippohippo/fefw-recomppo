@@ -11,6 +11,7 @@
 #include "nxrt/extras.h"
 #include "nxrt/lowlat.h"
 #include "nxrt/play.h"
+#include "nxrt/features.h"
 
 #include <windows.h>
 
@@ -1660,6 +1661,8 @@ bool start(const StartOptions& opt) {
     // code mods (mods/<name>/exefs/*.dll, nxrt/mod_api.h) after the game's own hooks, so theirs run after the game's at a shared site
     services::modapi::set_codec({&mod_zstd_decompress, &mod_zstd_compress});   // zstd lives in this half of the runtime
     services::modapi::load_dll_mods(st.base, gp ? gp->frame_update : 0);
+    // After the game's install and the code mods' nxmod_init, so features they registered get one startup callback.
+    features::apply_startup();
     apply_frame_cap(st.settings);      // the game's hooks may have set a frame cap floor (frame_limiter.h)
     st.started = true;
     NXLOG_I(kTag, "play mode started (%s, overlay %s, base 0x%llx, game %s, frame hook %u)", st.window ? "window" : "no window", st.overlay ? "on" : "off",
