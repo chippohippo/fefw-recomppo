@@ -82,6 +82,8 @@ struct Editor {
     int unit = 0;
     int shown = -1;
     int gold = 0, renown = 0, karma = 0;
+    int playthrough = 0, difficulty = 0, mode = 0;
+    bool has_run = false;
     int level = 1, exp = 0, hp = 1;
     int gains[saveedit::kStatCount] = {};
     char class_id[16] = {};
@@ -143,6 +145,10 @@ void pull(Editor& ed) {
     ed.gold = static_cast<int>(p.gold);
     ed.renown = static_cast<int>(p.renown);
     ed.karma = static_cast<int>(p.karma);
+    ed.has_run = p.has_run;
+    ed.playthrough = p.playthrough;
+    ed.difficulty = p.difficulty;
+    ed.mode = p.mode;
     pull_unit(ed);
 }
 
@@ -185,6 +191,7 @@ bool apply_fields(Editor& ed, Save* next, std::string* err) {
     if (!next->set_gold(static_cast<uint32_t>(ed.gold), err)) return false;
     if (!next->set_renown(static_cast<uint32_t>(ed.renown), err)) return false;
     if (!next->set_karma(static_cast<uint32_t>(ed.karma), err)) return false;
+    if (ed.has_run && !next->set_run(ed.playthrough, ed.difficulty, ed.mode, err)) return false;
     const auto units = next->units();
     if (units.empty()) return true;
     if (ed.unit < 0 || ed.unit >= static_cast<int>(units.size())) return fail_unit(err);
@@ -318,6 +325,11 @@ void draw_window(gfx::Overlay& ov) {
     ImGui::InputInt("Gold", &ed.gold);
     ImGui::InputInt("Renown exp", &ed.renown);
     ImGui::InputInt("Karma", &ed.karma);
+    if (ed.has_run) {
+        ImGui::InputInt("Playthrough", &ed.playthrough);
+        ImGui::InputInt("Difficulty", &ed.difficulty);
+        ImGui::InputInt("Mode", &ed.mode);
+    }
     const auto units = ed.save.units();
     if (!units.empty()) {
         const saveedit::Unit& shown = units[static_cast<size_t>(std::clamp(ed.unit, 0, static_cast<int>(units.size()) - 1))];
