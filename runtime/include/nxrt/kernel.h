@@ -177,6 +177,13 @@ int sched_current_core();
 void sched_set_process_priority(bool interactive);
 void sched_apply(KThread& t);            // (re)applies affinity + priority of t to its host thread
 std::string sync_wait_report();          // the guest threads blocked in WaitForAddress / process-wide keys / mutex hand-overs, with the word each waits on (watchdog dump; never blocks)
+// Hands each mutex whose owning guest thread has already exited to its best waiter (the owner returned without ArbitrateUnlock,
+// so the wait would never end). A tag that is not a live thread handle is left alone. Returns how many mutexes were handed
+// over, or -1 when the kernel lock was busy (nothing changed). `note` receives a short report; it may be null. Never blocks.
+int recover_orphaned_mutexes(std::string* note);
+// Clears a runtime pause whose owner host thread has exited, so threads blocked in wait_if_paused() can run again. A pause
+// with a live owner, or with no owner thread, is left as it is. Returns true when the pause was cleared.
+bool recover_orphaned_pause();
 void yield_host();                       // the calling thread offers its processor to another ready thread (SwitchToThread), unless the starvation guard aged it
 void starvation_guard_start();           // ages guest threads the host leaves ready but never runs (starvation_guard.cpp, [sched] starvation_guard)
 void starvation_guard_stop();

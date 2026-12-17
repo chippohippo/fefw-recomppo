@@ -51,7 +51,10 @@ bool init(const InitOptions& opt) {
     else NXLOG_I("runtime", "nxrt starting (ABI %s)", abi_source());
     if (opt.load_symbols) {
         size_t n = symbols_load_map();
-        NXLOG_I("runtime", "host symbols: %zu from the linker map%s%s", n, n ? " " : " (no map next to the exe or in its PDB's folder: host frames show module+offset only)", n ? symbols_map_path().c_str() : "");
+        const size_t extra = symbols_load_process_maps();
+        NXLOG_I("runtime", "host symbols: %zu from the linker map%s%s; %zu from other module maps ([diag] module_maps)", n,
+                n ? " " : " (no map next to the exe or in its PDB's folder: those frames show module+offset only)",
+                n ? symbols_map_path().c_str() : "", extra);
     }
     if (opt.crash_handler) crash_install();
     bool ok = true;

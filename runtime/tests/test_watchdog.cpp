@@ -7,6 +7,7 @@
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
+#include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/symbols.h"
 #include "../src/diag/stackwalk.h"
@@ -815,4 +816,43 @@ NXTEST(capture_stack_guarded_recovers_av_and_restores_page_guard) {
     CHECK(q_ok);
     CHECK((mbi.Protect & PAGE_GUARD) != 0);
     CHECK(!nxrt::stack_walk_faulting());
+}
+
+NXTEST(recover_clears_a_pause_whose_owner_exited) {
+    nxrt::watchdog_stop();
+    nxrt::config_set("diag", "watchdog_recover", "true");
+    nxrt::config_set("diag", "watchdog_boot_seconds", "0.4");
+    struct Cleanup {
+        ~Cleanup() {
+            nxrt::kernel::set_paused(false);
+            nxrt::watchdog_stop();
+            nxrt::config_clear();
+        }
+    } cleanup;
+    std::atomic<DWORD> tid{0};
+    std::thread owner([&] { tid = GetCurrentThreadId(); });
+    owner.join();
+    REQUIRE(tid.load() != 0);
+    nxrt::kernel::set_paused(true, tid.load());
+    CHECK(nxrt::kernel::is_paused());
+    const std::string rep = temp_file("recover");
+    std::remove(rep.c_str());
+    FireCapture cap;
+    nxrt::WatchdogOptions opt;
+    opt.seconds = 0.4;
+    opt.poll_ms = 50;
+    opt.report_path = rep.c_str();
+    opt.on_fire = capture_fire;
+    opt.user = &cap;
+    nxrt::watchdog_start(opt);
+    CHECK(wait_for([&] { return !nxrt::kernel::is_paused(); }, 4000));
+    CHECK(wait_for([&] { return cap.calls.load() >= 1; }, 2000));
+    std::string text;
+    {
+        std::lock_guard<std::mutex> g(cap.m);
+        text = cap.text;
+    }
+    CHECK_MSG(has(text, "cleared a pause whose owner thread has exited"), text);
+    CHECK_MSG(has(read_file(rep), "recovery:"), "freeze report did not keep the recovery section");
+    std::remove(rep.c_str());
 }

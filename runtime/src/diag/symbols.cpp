@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Host-code symbolisation from the MSVC-format linker map that lld-link writes next to the exe (/MAP). Reads the
+// Host-code symbolisation from the MSVC-format linker map that lld-link writes next to the exe or a DLL (/MAP). Reads the
 // "Publics by Value" and "Static symbols" entries, undecorates the MSVC names with dbghelp and resolves a host address
-// to the nearest preceding symbol. Only the main exe has a table; other modules are reported by name and offset.
+// to the nearest preceding symbol. The main exe's table is symbols_load_map. Other loaded modules get a table when a
+// matching .map sits beside them ([diag] module_maps) or when a test installs one with symbols_load_module_text.
 #include "nxrt/symbols.h"
 
 #include <windows.h>
 #include <dbghelp.h>
+#include <psapi.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -18,6 +20,8 @@
 #include <shared_mutex>
 #include <string_view>
 #include <vector>
+
+#include "nxrt/config.h"
 
 #pragma comment(lib, "dbghelp.lib")
 
@@ -257,11 +261,11 @@ std::string map_path_from_debug_directory() {
     return {};
 }
 
-// "Timestamp is XXXXXXXX" of a map against the exe's header: the map belongs to this build.
-bool map_matches_exe(const std::string& text) {
+// "Timestamp is XXXXXXXX" of a map against an image's header: the map belongs to this build of that module.
+bool map_timestamp_matches(const std::string& text, const unsigned char* image) {
     constexpr std::string_view kTs = "Timestamp is ";
     const size_t p = text.find(kTs);
-    if (p == std::string::npos || p > 4096) return false;
+    if (p == std::string::npos || p > 4096 || !image) return false;
     uint64_t v = 0;
     size_t i = p + kTs.size(), digits = 0;
     while (i < text.size() && digits < 8 && hex_value(text[i]) >= 0) {
@@ -269,10 +273,15 @@ bool map_matches_exe(const std::string& text) {
         ++i;
         ++digits;
     }
-    const auto* base = reinterpret_cast<const unsigned char*>(GetModuleHandleA(nullptr));
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
     return digits == 8 && v == nt->FileHeader.TimeDateStamp;
+}
+
+bool map_matches_exe(const std::string& text) {
+    return map_timestamp_matches(text, reinterpret_cast<const unsigned char*>(GetModuleHandleA(nullptr)));
 }
 
 }  // namespace
@@ -320,6 +329,103 @@ size_t symbols_load_map_text(const std::string& text) {
 
 size_t symbols_count() { return current_table()->entries.size(); }
 
+namespace {
+
+struct ModMap {
+    uint64_t base = 0;
+    std::string name;
+    std::shared_ptr<const Table> table;
+};
+
+std::shared_mutex g_mods_mu;
+std::shared_ptr<const std::vector<ModMap>> g_mods = std::make_shared<std::vector<ModMap>>();
+
+std::shared_ptr<const std::vector<ModMap>> current_mods() {
+    // try_to_lock: symbols_lookup runs from the crash handler. If this thread already holds the unique lock (a map
+    // load that faulted), blocking here would deadlock and the report would never be written.
+    std::shared_lock lk(g_mods_mu, std::try_to_lock);
+    if (!lk.owns_lock()) return {};
+    return g_mods;
+}
+
+void install_mod(ModMap m) {
+    std::unique_lock lk(g_mods_mu);
+    auto next = std::make_shared<std::vector<ModMap>>();
+    if (g_mods) {
+        for (const auto& e : *g_mods)
+            if (e.base != m.base) next->push_back(e);
+    }
+    next->push_back(std::move(m));
+    g_mods = std::move(next);
+}
+
+std::string file_name_of(const std::string& path) {
+    const size_t slash = path.find_last_of("\\/");
+    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    return name.empty() ? "?" : name;
+}
+
+std::string map_path_beside(const std::string& module_path) {
+    std::string p = module_path;
+    const size_t slash = p.find_last_of("\\/");
+    const size_t dot = p.find_last_of('.');
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) p.erase(dot);
+    return p + ".map";
+}
+
+// Fills symbol / sym_offset / from_map when a code symbol is close enough. `offset` is already the RVA in the module.
+void apply_table(SymbolInfo& info, const Table& table) {
+    const auto& es = table.entries;
+    auto it = std::upper_bound(es.begin(), es.end(), info.offset, [](uint64_t v, const Entry& e) { return v < e.rva; });
+    if (it == es.begin()) return;
+    --it;
+    const uint64_t dist = info.offset - it->rva;
+    if (dist > kMaxSymbolDistance) return;
+    info.symbol = it->name;
+    info.sym_offset = dist;
+    info.from_map = true;
+}
+
+}  // namespace
+
+size_t symbols_load_module_text(uint64_t base, const char* module_name, const std::string& text) {
+    if (!base) return 0;
+    std::shared_ptr<Table> t = build_table(parse_map_text(text));
+    const size_t n = t->entries.size();
+    ModMap m;
+    m.base = base;
+    m.name = module_name && module_name[0] ? module_name : "?";
+    m.table = std::move(t);
+    install_mod(std::move(m));
+    return n;
+}
+
+void symbols_clear_module_maps() {
+    std::unique_lock lk(g_mods_mu);
+    g_mods = std::make_shared<std::vector<ModMap>>();
+}
+
+size_t symbols_load_process_maps() {
+    if (!config_get_bool("diag", "module_maps", true)) return 0;
+    HMODULE mods[512];
+    DWORD need = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) return 0;
+    const size_t count = std::min<size_t>(need / sizeof(HMODULE), 512);
+    const HMODULE exe = GetModuleHandleA(nullptr);
+    size_t added = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (!mods[i] || mods[i] == exe) continue;
+        char path[1024];
+        const DWORD n = GetModuleFileNameA(mods[i], path, sizeof path);
+        if (!n || n >= sizeof path) continue;
+        std::string text;
+        if (!read_file(map_path_beside(path), text)) continue;
+        if (!map_timestamp_matches(text, reinterpret_cast<const unsigned char*>(mods[i]))) continue;
+        added += symbols_load_module_text(reinterpret_cast<uint64_t>(mods[i]), file_name_of(path).c_str(), text);
+    }
+    return added;
+}
+
 SymbolInfo symbols_lookup(uint64_t host_addr) {
     SymbolInfo info;
     HMODULE mod = nullptr;
@@ -338,21 +444,19 @@ SymbolInfo symbols_lookup(uint64_t host_addr) {
     info.module = slash == std::string::npos ? full : full.substr(slash + 1);
     if (info.module.empty()) info.module = "?";
 
-    uint64_t base = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(mod));
+    const uint64_t base = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(mod));
     info.offset = host_addr - base;
-    if (mod != GetModuleHandleA(nullptr)) return info;  // the map describes the main exe only
+    if (auto mods = current_mods()) {
+        for (const auto& m : *mods) {
+            if (m.base != base || !m.table) continue;
+            if (!m.name.empty()) info.module = m.name;
+            apply_table(info, *m.table);
+            return info;
+        }
+    }
+    if (mod != GetModuleHandleA(nullptr)) return info;  // no map for this module: name and offset only
 
-    auto table = current_table();
-    const auto& es = table->entries;
-    auto it = std::upper_bound(es.begin(), es.end(), info.offset,
-                               [](uint64_t v, const Entry& e) { return v < e.rva; });
-    if (it == es.begin()) return info;
-    --it;
-    uint64_t dist = info.offset - it->rva;
-    if (dist > kMaxSymbolDistance) return info;
-    info.symbol = it->name;
-    info.sym_offset = dist;
-    info.from_map = true;
+    apply_table(info, *current_table());
     return info;
 }
 
