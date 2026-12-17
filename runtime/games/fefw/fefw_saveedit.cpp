@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "imgui.h"
@@ -398,6 +399,18 @@ void draw_window(gfx::Overlay& ov) {
         else {
             ed.save = std::move(next);
             ed.status = "Convoy row is staged. Write Auto to store it.";
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Repair convoy")) {
+        std::string err;
+        Save next = ed.save;
+        std::unordered_set<uint32_t> known;
+        for (const auto& kv : ed.names.items) known.insert(kv.first);
+        if (!next.repair_convoy(known, &err)) ed.status = err;
+        else {
+            ed.save = std::move(next);
+            ed.status = "Convoy list was rebuilt and staged. Write Auto to store it. The original stays in Auto.bak after that write.";
         }
     }
     ImGui::Separator();
