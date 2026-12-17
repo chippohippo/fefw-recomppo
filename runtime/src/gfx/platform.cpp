@@ -535,6 +535,23 @@ void pixel_size(int* w, int* h) { current_pixel_size(w, h); }
 
 bool set_window_size(int w, int h) { return g_window != nullptr && SDL_SetWindowSize(g_window, w, h); }
 
+bool window_position(int* x, int* y) {
+    if (!g_window || !x || !y) return false;
+    return SDL_GetWindowPosition(g_window, x, y);
+}
+
+bool set_window_position(int x, int y) { return g_window != nullptr && SDL_SetWindowPosition(g_window, x, y); }
+
+bool set_always_on_top(bool on) { return g_window != nullptr && SDL_SetWindowAlwaysOnTop(g_window, on); }
+
+bool cursor_screen(int* x, int* y) {
+    float fx = 0, fy = 0;
+    SDL_GetGlobalMouseState(&fx, &fy);
+    if (x) *x = static_cast<int>(fx);
+    if (y) *y = static_cast<int>(fy);
+    return true;
+}
+
 bool minimized() { return window_flag(SDL_WINDOW_MINIMIZED); }
 
 bool focused() { return window_flag(SDL_WINDOW_INPUT_FOCUS); }
@@ -806,6 +823,37 @@ bool gamepad_rumble(uint32_t id, uint16_t low, uint16_t high, uint32_t duration_
     SDL_Gamepad* pad = find_pad(id);
     if (!pad) return false;
     return SDL_RumbleGamepad(pad, low, high, duration_ms);
+}
+
+bool gamepad_guid(uint32_t id, char* out, int cap) {
+    if (!out || cap < 33 || !find_pad(id)) return false;
+    const SDL_GUID guid = SDL_GetJoystickGUIDForID(static_cast<SDL_JoystickID>(id));
+    bool any = false;
+    for (int i = 0; i < 16; ++i)
+        if (guid.data[i] != 0) any = true;
+    if (!any) {
+        out[0] = 0;
+        return false;
+    }
+    SDL_GUIDToString(guid, out, cap);
+    return out[0] != 0;
+}
+
+bool gamepad_battery_percent(uint32_t id, int* percent) {
+    SDL_Gamepad* pad = find_pad(id);
+    if (!pad || !percent) return false;
+    int pct = -1;
+    const SDL_PowerState state = SDL_GetGamepadPowerInfo(pad, &pct);
+    if (state == SDL_POWERSTATE_ERROR || state == SDL_POWERSTATE_UNKNOWN || state == SDL_POWERSTATE_NO_BATTERY) return false;
+    if (pct < 0 || pct > 100) return false;
+    *percent = pct;
+    return true;
+}
+
+void rearm_pad_rescan() {
+    if (!g_inited) return;
+    g_pad_rescan = 0;
+    g_pad_rescan_from = SDL_GetTicks();
 }
 
 // ---- Vulkan -------------------------------------------------------------------------------------------------------

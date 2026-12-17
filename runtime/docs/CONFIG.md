@@ -515,6 +515,32 @@ Rules:
 | `boot` | `trace_plt` | `false` | `NXRT_BOOT_TRACE_PLT` | `game-build/src/mpr_main.cpp` | Diagnostic: logs every lazy symbol binding of the game's loader (debug note 018). |
 | `time` | `zone` | `host` | `NXRT_TIME_ZONE` | `src/services/time.cpp` | `utc` (any case) sets UTC. Any other value uses the host time zone. |
 
+## PC user experience (`fefw.ini`, `[pc]`)
+
+Optional input and window features. Each one stays off until it is turned on in F1 > Controls > PC, or written here. A later mod menu can switch the same keys. The environment name is `NXRT_PC_` plus the key.
+
+| `pc` | `rebind` | `false` | `NXRT_PC_REBIND` | `games/fefw/fefw_pcux_ui.cpp` | In-game key editing on the F1 keyboard list. Click a key, press the new one. Escape cancels. |
+| `pc` | `discord` | `false` | `NXRT_PC_DISCORD` | `src/gfx/play/pcux_host.cpp` | Discord Rich Presence on the local Discord pipe. Nothing is sent until `discord_client_id` is set and Discord is running. |
+| `pc` | `discord_client_id` | empty | `NXRT_PC_DISCORD_CLIENT_ID` | `src/gfx/play/pcux_host.cpp` | Application id from the Discord developer portal. |
+| `pc` | `discord_details` | empty | `NXRT_PC_DISCORD_DETAILS` | `src/gfx/play/pcux_host.cpp` | Presence details line. Empty: "Fire Emblem: Fortune's Weave". |
+| `pc` | `discord_state` | empty | `NXRT_PC_DISCORD_STATE` | `src/gfx/play/pcux_host.cpp` | Presence state line. Empty: follows the menu, the map or the field. |
+| `pc` | `pad_hotplug` | `false` | `NXRT_PC_PAD_HOTPLUG` | `src/gfx/play/pcux_host.cpp` | A note when a controller connects or drops, and the controller you use is remembered in `pad_prefer`. A short disconnect (a loose cable) stays quiet. |
+| `pc` | `pad_prefer` | empty | `NXRT_PC_PAD_PREFER` | `src/gfx/play/pcux_host.cpp` | Joystick GUID of the remembered controller. Written when you use a controller while `pad_hotplug` is on. |
+| `pc` | `pad_debounce_ms` | `1500` | `NXRT_PC_PAD_DEBOUNCE_MS` | `src/gfx/play/pcux_host.cpp` | How long a disconnect waits before the note, so a flicker does not pause the game. |
+| `pc` | `pause_on_unplug` | `false` | `NXRT_PC_PAUSE_ON_UNPLUG` | `src/gfx/play/pcux_host.cpp` | With `pad_hotplug`: pause when the last controller drops, until a key or another controller. |
+| `pc` | `shortcuts` | `false` | `NXRT_PC_SHORTCUTS` | `src/gfx/play/pcux_host.cpp` | F12 screenshot, F11 fullscreen, F10 prompt style, Ctrl+M mute, Ctrl+Up / Ctrl+Down volume. |
+| `pc` | `slow_walk` | `false` | `NXRT_PC_SLOW_WALK` | `src/gfx/play/pcux_host.cpp` | Hold Ctrl to scale keyboard movement by `slow_walk_scale`. |
+| `pc` | `slow_walk_scale` | `0.45` | `NXRT_PC_SLOW_WALK_SCALE` | `src/gfx/play/pcux_host.cpp` | Keyboard movement scale while Ctrl is held, from 0.15 to 1. |
+| `pc` | `mouse_keys` | `false` | `NXRT_PC_MOUSE_KEYS` | `src/gfx/play/pcux_host.cpp` | Numeric keypad moves the pointer (8 2 4 6 and the diagonals). 5 clicks, 0 right-clicks. Those keys no longer reach the game. Shift moves faster. |
+| `pc` | `remember_window` | `false` | `NXRT_PC_REMEMBER_WINDOW` | `src/gfx/play/pcux_host.cpp` | Save the windowed position and restore it next start, unless a monitor is chosen in the display settings. |
+| `pc` | `window_x` | unset | `NXRT_PC_WINDOW_X` | `src/gfx/play/pcux_host.cpp` | Saved windowed left edge. Written by `remember_window`. |
+| `pc` | `window_y` | unset | `NXRT_PC_WINDOW_Y` | `src/gfx/play/pcux_host.cpp` | Saved windowed top edge. |
+| `pc` | `borderless_drag` | `false` | `NXRT_PC_BORDERLESS_DRAG` | `src/gfx/play/pcux_host.cpp` | Hold Alt and drag with the left button to move a borderless window. |
+| `pc` | `always_on_top` | `false` | `NXRT_PC_ALWAYS_ON_TOP` | `src/gfx/play/pcux_host.cpp` | Keep the game window above other windows. |
+| `pc` | `confirm_quit` | `false` | `NXRT_PC_CONFIRM_QUIT` | `src/gfx/play/pcux_host.cpp` | The first close does nothing. Close again within two seconds to quit. |
+| `pc` | `cursor_idle_s` | `0` | `NXRT_PC_CURSOR_IDLE_S` | `src/gfx/play/pcux_host.cpp` | Hide the pointer after this many seconds without moving. 0 is off. The F1 switch uses 3. |
+| `pc` | `input_overlay` | `false` | `NXRT_PC_INPUT_OVERLAY` | `src/gfx/play/pcux_host.cpp` | A small line of the keys and buttons currently held. Left out of screenshots. |
+
 ### Audio notes
 
 When the sink has a clock of its own (XAudio2, or `paced`), the audio renderer keeps about 40 ms of audio queued on it and renders the next 5 ms frame whenever the queue falls below that, instead of waiting on the host clock. The sound card and the host clock never agree exactly; pacing by the host clock alone would fill the queue slowly (frames dropped) or drain it (a click). With the null sink the renderer keeps its 5 ms host-clock pacing. The pace does not depend on the game's frame rate: the renderer runs on its own thread and the game's audio thread waits for the renderer's frame event.

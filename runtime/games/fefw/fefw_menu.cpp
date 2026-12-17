@@ -16,6 +16,7 @@
 // frame generation are set up once, the frame-rate hooks are installed at start) says "restart", and the row shows the value in force until
 // then; nothing pretends to be live. A key set by an environment variable (NXRT_...) wins over the file: the row says so and is locked.
 #include "fefw_game.h"
+#include "fefw_pcux_ui.h"
 #include "fefw_presets.h"
 
 #include <algorithm>
@@ -1245,8 +1246,12 @@ constexpr KeyRowName kKeyRows[] = {
     {play::Act::BtnRStick, "Right stick click"},
 };
 
-void keyboard_section(Menu& m) {
+void keyboard_section(UiHost& host, Menu& m) {
     if (!collapsible_section(m, tr("Keyboard"), "ctrl_keys", false)) return;
+    if (config_get_bool("pc", "rebind", false)) {
+        if (draw_key_editor(host, m.edit)) apply(host, m);
+        return;
+    }
     nxrt::gfx::text_wrapped("%s", tr("The keys each Switch button or stick has. To change them, close the game and edit [bindings.all] in controls.ini."));
     if (!begin_rows("keys")) return;
     std::vector<std::pair<std::string, std::string>> rows;   // label, keys
@@ -1480,7 +1485,8 @@ void controls_page(UiHost& host, Menu& m, const play::LiveStatus& live) {
             apply(host, m);
         }
     }
-    keyboard_section(m);
+    draw_pc_section();
+    keyboard_section(host, m);
     ImGui::Spacing();
     ImGui::TextDisabled("%s", tr("This menu: F1, or Minus and Plus together on the pad. The game gets no input while it is open."));
 }
