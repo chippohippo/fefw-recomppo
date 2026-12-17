@@ -83,6 +83,9 @@ Rules:
 | `nvn` | `astc_gpu_slow` | `1` | `NXRT_NVN_ASTC_GPU_SLOW` | `src/gfx/nvn/nvn_astc_gpu.cpp` | Test aid: the budget, the bands and the `auto` cache choice of `[gfx] astc_gpu` see a GPU this many times slower than the one measured (20: nearly every texture is queued, cut into 64 KiB-texel bands and stored). |
 | `diag` | `watchdog_seconds` | `10` | `NXRT_DIAG_WATCHDOG_SECONDS` | `src/diag/watchdog.cpp` | Freeze threshold in seconds. Zero or negative disables the watchdog. Read only when the start call passes no value. |
 | `diag` | `watchdog_boot_seconds` | `60` | `NXRT_DIAG_WATCHDOG_BOOT_SECONDS` | `src/diag/watchdog.cpp` | The freeze threshold until the first frame is presented, never below `watchdog_seconds`. Start-up (the RomFS scan, the code mods' edits, the first loads) can take longer than 10 s without anything being stuck. Read at start. |
+| `diag` | `watchdog_recover` | `false` | `NXRT_DIAG_WATCHDOG_RECOVER` | `src/diag/watchdog.cpp` | After a freeze dump, undo only a stall that cannot finish on its own: a pause whose owner thread has exited, and a guest mutex whose owner thread has exited (the lock is handed to a waiter). A live deadlock or a stuck driver call is left alone and the report says `nothing safe to recover`. `false`: the dump only. Read when the watchdog fires. |
+| `diag` | `crash_minidump` | `false` | `NXRT_DIAG_CRASH_MINIDUMP` | `src/diag/crash.cpp` | Also write a small minidump (`MiniDumpNormal`, no process heap) beside the text crash report, with `.dmp` instead of `.txt`. Open it next to the matching PDB. `false`: the text report only. Read when the crash handler is installed. |
+| `diag` | `module_maps` | `true` | `NXRT_DIAG_MODULE_MAPS` | `src/diag/symbols.cpp` | Load a linker map for every module other than the main exe when `<module>.map` sits beside that module and its timestamp matches. Crash and freeze frames in `fefw_rt.dll` are then named the same way as exe frames. The exe map is loaded either way. `false`: other modules stay `name+offset`. Read at start. |
 | `diag` | `boot_timeline` | `true` | `NXRT_DIAG_BOOT_TIMELINE` | `src/diag/boot_timeline.cpp` | At the first presented frame, one `boot: timeline` line gives the start's moments in seconds since the log began, each with the step before it, and names the longest step: Streamline, the Vulkan instance and device, the swapchain, the NVN back end, the shader pack read, the RomFS with its mods, the game's first frame update, the first frame. `false`: no line. Read once. |
 | `diag` | `dispatch_ring` | `64` | `NXRT_DIAG_DISPATCH_RING` | `src/diag/gpu_diag.cpp` | Number of recent compute dispatches (1 to 64; 0 omits the section) printed in freeze and device-lost reports: compute shader hash, submit serial, direct dimensions or indirect args address, barriers and bindings. Always recorded with no per-dispatch allocation. |
 | `diag` | `gpu_breadcrumbs` | `false` | `NXRT_DIAG_GPU_BREADCRUMBS` | `src/gfx/nvn/nvn_gpu.cpp`, `src/gfx/nvn/nvn_replay.cpp`, `src/gfx/nvn/nvn_residency.cpp`, `src/gfx/nvn/nvn_astc_gpu.cpp`, `src/gfx/nvn/nvn_gpu_texture.cpp` | `true`: writes GPU-side `vkCmdFillBuffer` step markers (with a full memory barrier before each step outside a render pass: passes, gaps, direct and indirect compute dispatches, copies, uploads, `residency tick`, `restore texture <id>`, `astc gpu texture <id>`, DLSS, tail) so a device-lost or freeze dump names the exact submission and step the GPU stopped inside. Serialises GPU work: for diagnostic runs only. Read once. |
@@ -718,6 +721,9 @@ poll_ms = 250
 
 [diag]
 watchdog_seconds = 10
+watchdog_recover = false
+crash_minidump = false
+module_maps = true
 
 [sched]
 console_cores = true

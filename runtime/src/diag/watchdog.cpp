@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "nxrt/audio_sink.h"
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/gauge.h"
@@ -30,7 +31,6 @@
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/memguard.h"
-#include "nxrt/symbols.h"
 #include "stackwalk.h"
 
 namespace nxrt {
@@ -268,7 +268,7 @@ std::string format_threads(const std::vector<ThreadDump>& threads) {
             for (size_t i = 0; i < d.nframes; i++) {
                 out += "  #";
                 appendf(out, "%zu ", i);
-                out += symbols_describe(d.frames[i]);
+                out += diag_host_frame(d.frames[i]);
                 out += '\n';
             }
             continue;
@@ -312,7 +312,7 @@ std::string format_threads(const std::vector<ThreadDump>& threads) {
         for (size_t i = 0; i < d.nframes; i++) {
             out += "  #";
             appendf(out, "%zu ", i);
-            out += symbols_describe(d.frames[i]);
+            out += diag_host_frame(d.frames[i]);
             out += '\n';
         }
     }
@@ -398,9 +398,9 @@ void log_lines(const std::string& text) {
     }
 }
 
-bool write_report(const std::string& path, const std::string& text) {
+bool write_report(const std::string& path, const std::string& text, bool append) {
     if (path.empty()) return false;
-    FILE* f = std::fopen(path.c_str(), "wb");
+    FILE* f = std::fopen(path.c_str(), append ? "ab" : "wb");
     if (!f) {
         NXLOG_W("watchdog", "cannot write report file %s", path.c_str());
         return false;
@@ -408,6 +408,32 @@ bool write_report(const std::string& path, const std::string& text) {
     std::fwrite(text.data(), 1, text.size(), f);
     std::fclose(f);
     return true;
+}
+
+// [diag] watchdog_recover (default false). After the dump, only two things are undone, and only when they cannot
+// finish on their own: a pause whose owner thread has exited, and a guest mutex whose owner thread has exited.
+// Anything else (a live deadlock, a stuck driver call) is left for the report. Returns the section to append, or
+// empty when the key is off. A recovery that did something also heartbeats, so the next freeze waits a full threshold.
+std::string try_recover() {
+    if (!config_get_bool("diag", "watchdog_recover", false)) return {};
+    std::string body;
+    bool did = false;
+    if (kernel::recover_orphaned_pause()) {
+        audio::set_paused(false);
+        body += "  cleared a pause whose owner thread has exited\n";
+        did = true;
+    }
+    std::string mutex;
+    const int n = kernel::recover_orphaned_mutexes(&mutex);
+    if (n > 0) {
+        body += mutex;
+        did = true;
+    } else if (n < 0 && !mutex.empty()) {
+        body += mutex;
+    }
+    if (body.empty()) body = "  nothing safe to recover\n";
+    if (did) diag_progress();
+    return std::string("recovery:\n") + body;
 }
 
 std::mutex g_report_mu;
@@ -428,7 +454,7 @@ std::string extra_reports() {
 std::string emit_dump(const std::string& report_path, const std::string& header, bool* wrote_file = nullptr) {
     const std::string text = diag_full_dump(header.c_str(), "freeze");
     log_lines(text);
-    const bool wrote = write_report(report_path, text);
+    const bool wrote = write_report(report_path, text, false);
     if (wrote_file) *wrote_file = wrote;
     return text;
 }
@@ -622,6 +648,10 @@ void run_loop(Control* c) {
             if (wrote || had_pending_delete) report_from_freeze = true;
             freeze_frame = frames;
             has_recovery_start = false;
+            if (const std::string recovered = try_recover(); !recovered.empty()) {
+                text += recovered;
+                if (!c->report_path.empty()) write_report(c->report_path, recovered, true);
+            }
             if (c->on_fire) c->on_fire(text.c_str(), c->user);
             g_fires.fetch_add(1, std::memory_order_relaxed);
         }

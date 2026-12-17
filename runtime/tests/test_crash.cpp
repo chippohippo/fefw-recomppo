@@ -5,6 +5,7 @@
 #include "test_framework.h"
 
 #include "nxrt/abi.h"
+#include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/symbols.h"
@@ -128,6 +129,9 @@ NXTEST(write_fault_report_fields) {
     CHECK(has(rep, "write-watch owner=none"));
     CHECK(has(rep, "guest VM:"));
     CHECK_MSG(has(rep, "last guest function entered: f_7100001000"), "guest function not resolved");
+    CHECK_MSG(has(rep, "recompiled function: f_7100001000 at host entry 0x"), "recompiled function address missing");
+    CHECK_MSG(has(rep, "recompiled f_7100001000+0x"), "host frame did not name the recompiled function");
+    CHECK_MSG(has(rep, "#0 "), "innermost host frame is not numbered");
     CHECK_MSG(has(rep, "x0 "), "x0 register line missing");
     CHECK_MSG(has(rep, "0001111122223333"), "x0 value missing");
     CHECK_MSG(has(rep, "lr=0x7100000aaa <- 0x7100000111 <- 0x7100000222 <- 0x7100000333"), "guest frame chain wrong");
@@ -412,6 +416,8 @@ NXTEST(child_access_violation_terminates_with_report) {
     CHECK_MSG(has(text, "HOST EXCEPTION 0xC0000005"), "access violation header missing");
     CHECK_MSG(has(text, "writing address 0x0"), "writing address line missing");
     CHECK_MSG(has(text, "last guest function entered: f_7100001000"), "guest function not resolved");
+    CHECK_MSG(has(text, "recompiled function: f_7100001000 at host entry 0x"), "recompiled function address missing");
+    CHECK_MSG(has(text, "#0 "), "innermost host frame is not numbered");
     CHECK_MSG(has(text, "romfs:/test/a.pak"), "noted file missing");
     remove_temp(report);
     remove_temp(log);
@@ -466,4 +472,34 @@ NXTEST(guest_heap_fault_reports_protection_and_owner) {
     CHECK(has(rep, "prot=1 valid=1 guard=1"));
     mem::ww::region_destroy(r);
     mem::shutdown();
+}
+
+NXTEST(minidump_off_by_default_and_roundtrip) {
+    nxrt::config_clear();
+    nxrt::CrashOptions opt;
+    opt.terminate = false;
+    opt.report_path = "";
+    nxrt::crash_install(opt);
+    CHECK(!nxrt::crash_minidump_enabled());
+    nxrt::config_set("diag", "crash_minidump", "true");
+    nxrt::crash_install(opt);
+    CHECK(nxrt::crash_minidump_enabled());
+    nxrt::config_set("diag", "crash_minidump", "false");
+    nxrt::crash_install(opt);
+    CHECK(!nxrt::crash_minidump_enabled());
+
+    char dir[MAX_PATH];
+    const DWORD n = GetTempPathA(MAX_PATH, dir);
+    REQUIRE(n > 0 && n < MAX_PATH);
+    const std::string path = std::string(dir, n) + "nxrt_crash_minidump_test.dmp";
+    std::remove(path.c_str());
+    CHECK(nxrt::crash_save_minidump(nullptr, path.c_str()));
+    FILE* f = std::fopen(path.c_str(), "rb");
+    REQUIRE(f != nullptr);
+    char magic[4] = {};
+    CHECK_EQ(std::fread(magic, 1, 4, f), 4u);
+    std::fclose(f);
+    CHECK(std::memcmp(magic, "MDMP", 4) == 0);
+    std::remove(path.c_str());
+    nxrt::config_clear();
 }

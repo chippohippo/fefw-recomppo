@@ -88,14 +88,23 @@ void crash_uninstall();
 //   HOST EXCEPTION 0x<code> at host address 0x<addr> on thread <name> (tid N)
 //     in <module> at offset 0x..        (symbolised through symbols.h: "module+0x.. (symbol+0x..)")
 //     reading|writing|executing address 0x...        (access violations only)
-//   last guest function entered: f_<hex>             (guest_function_of(rip), else Ctx-based when the ABI has one)
+//   last guest function entered: f_<hex>             (guest_function_of(rip))
+//   recompiled function: f_<hex> at host entry 0x<hex> +0x<hex>   (the same function's compiled address; omitted when unknown)
 //   guest registers: x0..x30, sp, pc-ish, tpidr, tpidrro   (from the thread's registered Ctx)
 //   guest frame chain (x29): lr=<hex> <- <hex> ...
-//   host call stack (innermost first): module+0xOFFSET (symbol+0x..)   up to 32 frames, via RtlVirtualUnwind
+//   host call stack (innermost first): #N module+0xOFFSET (symbol+0x..) recompiled f_<hex>+0x.. entry 0x..
+//       up to 32 frames, via RtlVirtualUnwind. #0 is the faulting instruction; later frames are return addresses.
 //   guest call stack (innermost first): f_<hex> ...        (lifted functions found on the host stack)
 //   threads: one line per registered thread (name, guest tid, lr)
 //   last files opened (oldest first): ...
 std::string crash_build_report(void* exception_pointers /* EXCEPTION_POINTERS* */);
+// One host frame for a crash or freeze report: "module+0xOFF (symbol+0xN)" and, when the address sits in a recompiled
+// function, " recompiled f_<guest>+0xOFF entry 0x<host entry>".
+std::string diag_host_frame(uint64_t host_addr);
+// Writes a small minidump (MiniDumpNormal, no process heap) of this process. `exception_pointers` may be null.
+// [diag] crash_minidump (default false) makes the crash handler call this beside the text report, as "<report>.dmp".
+bool crash_save_minidump(void* exception_pointers, const char* path);
+bool crash_minidump_enabled();
 // The file the crash report goes to: the path given to crash_install, else "<exe name>_crash.txt" next to the exe ("" = no file). The memory guard
 // writes its report there too.
 std::string crash_report_path();
@@ -122,7 +131,8 @@ void prof_sampler_label(const char* label);
 // allocation while a thread is suspended), symbolised, plus guest lr / x29 chain, to the log and to the report file, then calls
 // on_fire. It fires once per freeze (re-arms after the next tick). If frames resume and stay flowing after a transient stall,
 // it logs the recovery and clears the freeze report file it wrote (leaving the file intact if the process exits while still
-// frozen, and never removing a manually requested dump_threads report).
+// frozen, and never removing a manually requested dump_threads report). With [diag] watchdog_recover (default off) a fire
+// also clears a pause or guest mutex whose owner thread has already exited; anything else is left for the report.
 struct WatchdogOptions {
     double seconds = 0;                  // 0 = [diag] watchdog_seconds (env NXRT_DIAG_WATCHDOG_SECONDS), default 10; < 0 = disabled
     const char* report_path = nullptr;   // nullptr: "<exe name>_freeze.txt" next to the exe; "" = no file

@@ -13,6 +13,10 @@ player's PC), the driver and Windows are left as they are.
 Needs llvm-symbolizer (LLVM 13 or newer: the release build's LLVM, or e.g. brew install llvm): found through --llvm-bin, NX_LLVM_BIN,
 PATH, or Homebrew's folder.
 
+A frame marked `#0`, or a crash line that starts with `in`, is the faulting instruction and is looked up at that address. Every other
+`fefw_rt.dll+0x...` is a return address and is looked up one byte earlier, at the call. Lines that also carry `recompiled f_<guest>` are
+left intact; that guest address is the recompiled function and does not need the PDB.
+
     python -I tools/symbolize.py --self-test <folder>/fefw_rt.dll
 
 checks that the PDB beside the DLL names the DLL's exports (the release workflow runs it before publishing the symbols).
@@ -84,9 +88,15 @@ def short_path(path):
 
 
 def lookup_rva(line, match):
-    """A frame below the innermost (#0) is a return address: the call is the instruction before it."""
+    """The faulting instruction is looked up as written. A return address is looked up one byte earlier, at the call.
+
+    `#0` (freeze dumps and numbered crash stacks) and a crash line `in <module>+0x...` are the fault. Older crash reports
+    numbered no frames, so an unnumbered line is treated as a return address.
+    """
     rva = int(match.group(1), 16)
-    return rva if re.match(r"\s*#0\s", line) else rva - 1
+    if re.match(r"\s*(?:#0\b|in\s)", line):
+        return rva
+    return rva - 1 if rva else 0
 
 
 def describe(frames):
