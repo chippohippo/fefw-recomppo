@@ -162,6 +162,7 @@ const play::GamePlay& game_play() {
         p.remove = &remove_all;
         p.frame = &frame_all;
         p.settings_menu = &settings_menu;
+        p.bind_overlay = &saveedit_bind;  // SAVEEDIT: [fefw] save_editor hotkey, off unless that key is set
         p.display_live = &display_live;   // fefw_menu.cpp: the F1 menu in place of the base settings page
         return p;
     }();
