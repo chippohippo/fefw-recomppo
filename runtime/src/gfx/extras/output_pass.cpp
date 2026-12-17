@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "nxrt/display_opts.h"
+#include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
 #include "vk_gauges.h"
 
@@ -204,20 +206,9 @@ void OutputPass::encode(VkCommandBuffer cb, VkImageView dst_view, VkFormat dst_f
         ch = y1 - y0;
     }
     const double dw = dst_extent.width, dh = dst_extent.height;
-    double px = 0, py = 0, pw = dw, ph = dh;
-    if (keep_aspect) {
-        const double a = cw / ch, b = dw / dh;
-        if (a > b) {
-            pw = dw;
-            ph = dw / a;
-        } else {
-            ph = dh;
-            pw = dh * a;
-        }
-        px = (dw - pw) * 0.5;
-        py = (dh - ph) * 0.5;
-    }
-    const bool nearest = std::fabs(pw - cw) < 1e-9 && std::fabs(ph - ch) < 1e-9;
+    const display::PictureRect fit = display::fit_picture(cw, ch, dw, dh, keep_aspect, gfx::integer_scale_enabled());
+    const double px = fit.x, py = fit.y, pw = fit.w, ph = fit.h;
+    const bool nearest = gfx::present_use_nearest(std::fabs(pw - cw) < 1e-9 && std::fabs(ph - ch) < 1e-9);
 
     EncodePush pc = {};
     pc.pic[0] = static_cast<float>(px / dw);
@@ -303,7 +294,8 @@ int OutputPass::record(VkCommandBuffer cb, VkImageView dst_view, VkFormat dst_fo
     }
     const uint32_t upw = std::max(1u, static_cast<uint32_t>(std::lround(pw))), uph = std::max(1u, static_cast<uint32_t>(std::lround(ph)));
     const bool origin_ok = !has_crop || (p.crop[0] == 0 && p.crop[1] == 0);
-    if ((p.fsr1 || p.nis) && origin_ok && (upw > cw + 0.5 || uph > ch + 0.5)) {
+    // Integer scale draws whole source pixels; a fractional upscaler would undo it.
+    if (!gfx::integer_scale_enabled() && (p.fsr1 || p.nis) && origin_ok && (upw > cw + 0.5 || uph > ch + 0.5)) {
         const VkExtent2D in_view = {static_cast<uint32_t>(cw), static_cast<uint32_t>(ch)};
         const VkExtent2D out = {upw, uph};
         if (p.nis && !nis_tried_) {

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "nxrt/display_opts.h"
+#include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
 #include "vk_gauges.h"
 
@@ -183,23 +185,12 @@ void PresentPass::record(VkCommandBuffer cb, VkImageView dst_view, VkExtent2D ds
         ch = y1 - y0;
     }
 
-    // picture rectangle in destination pixels: the whole target, or the largest aspect-correct rectangle centred in it
+    // picture rectangle in destination pixels: the whole target, or the largest aspect-correct rectangle centred in it.
+    // [fefw] integer_scale letterboxes to a whole multiple of the source. [fefw] output_filter / aa / msaa can force linear at 1:1.
     const double dw = dst_extent.width, dh = dst_extent.height;
-    double px = 0, py = 0, pw = dw, ph = dh;
-    if (keep_aspect) {
-        const double a = cw / ch, b = dw / dh;
-        if (a > b) {
-            pw = dw;
-            ph = dw / a;
-        } else {
-            ph = dh;
-            pw = dh * a;
-        }
-        px = (dw - pw) * 0.5;
-        py = (dh - ph) * 0.5;
-    }
-    // one texel per destination pixel: an exact copy, so nearest; anything else is filtered
-    const bool nearest = std::fabs(pw - cw) < 1e-9 && std::fabs(ph - ch) < 1e-9;
+    const nxrt::display::PictureRect fit = nxrt::display::fit_picture(cw, ch, dw, dh, keep_aspect, nxrt::gfx::integer_scale_enabled());
+    const double px = fit.x, py = fit.y, pw = fit.w, ph = fit.h;
+    const bool nearest = nxrt::gfx::present_use_nearest(std::fabs(pw - cw) < 1e-9 && std::fabs(ph - ch) < 1e-9);
 
     PushConstants pc = {};
     pc.pic[0] = static_cast<float>(px / dw);

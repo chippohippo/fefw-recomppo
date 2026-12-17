@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "nxrt/config.h"
+#include "nxrt/display_opts.h"
 #include "nxrt/log.h"
 #include "extras/hdr_math.h"
 
@@ -76,6 +77,25 @@ Settings settings_from_config() {
     s.hdr.motion_blur = std::clamp(config_get_double("hdr", "motion_blur", 1.0), 0.0, 2.0);
     s.hdr.vignette = std::clamp(config_get_double("hdr", "vignette", 1.0), 0.0, 2.0);
     s.hdr.depth_of_field = std::clamp(config_get_double("hdr", "depth_of_field", 1.0), 0.0, 2.0);
+    // Stream 5: [fefw] post_* toggles. Empty / default leaves the value above. An explicit [hdr] key wins.
+    auto fefw_post = [](const char* key, double lo, double hi, bool hdr_set, double* slot) {
+        if (hdr_set) return;
+        const std::string raw = config_get_str("fefw", key, "");
+        if (raw.empty()) return;
+        double v = 0;
+        const char* warn = nullptr;
+        if (!display::parse_post_toggle(raw, lo, hi, &v, &warn)) {
+            if (warn) NXLOG_W("extras", "[fefw] %s = %s: %s", key, raw.c_str(), warn);
+            return;
+        }
+        *slot = v;
+        NXLOG_I("extras", "[fefw] %s = %s -> %.3f", key, raw.c_str(), v);
+    };
+    fefw_post("post_bloom", 0.0, 4.0, config_has("hdr", "bloom"), &s.hdr.bloom);
+    fefw_post("post_sharpen", 0.0, 3.0, config_has("hdr", "sharpen"), &s.hdr.sharpen);
+    fefw_post("post_motion_blur", 0.0, 2.0, config_has("hdr", "motion_blur"), &s.hdr.motion_blur);
+    fefw_post("post_vignette", 0.0, 2.0, config_has("hdr", "vignette"), &s.hdr.vignette);
+    fefw_post("post_dof", 0.0, 2.0, config_has("hdr", "depth_of_field"), &s.hdr.depth_of_field);
     s.hdr.gamut_expand = std::clamp(config_get_double("hdr", "gamut_expand", 0.0), 0.0, 1.0);
     s.hdr.sdr_gamma = sg == "srgb" || sg == "0" || sg == "off" ? 0.0 : std::clamp(config_get_double("hdr", "sdr_gamma", 2.2), 1.8, 2.6);
 

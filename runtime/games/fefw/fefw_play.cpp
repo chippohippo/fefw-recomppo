@@ -42,6 +42,7 @@
 #include <windows.h>
 
 #include "nxrt/config.h"
+#include "nxrt/display_opts.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
@@ -85,6 +86,8 @@ struct State {
     uint64_t base = 0x7100000000ull;
     bool fps60 = false;
     bool fps120 = false;
+    bool clear_present_hz = false;             // play_remove puts the present pace back
+    display::FpsPlan fps{};                    // [fefw] fps_target; off leaves fps60 / fps120
     uint32_t hook = 0, movie_select = 0, movie_count = 0, step_hook = 0, cursor_x = 0, cursor_y = 0;
     std::atomic<uint64_t> cursor_fixes{0};
     std::atomic<uint64_t> cursor_ratio_milli{0};   // sum of used / game step, x1000, since the last clock log line
@@ -109,24 +112,38 @@ template <class T> bool rd(uint64_t a, T* out) {
     return true;
 }
 
-// fps120: the display rate becomes 120 with the target, so menus (target 60) keep interval 2 = 60 fps and the game's step is 60 / 120.
-void raise_display_rate(uint64_t gfx) {
+// The display rate becomes `want` with the gameplay target, so a menu target of 60 keeps interval want/60 when `want` divides by 60.
+void raise_display_rate(uint64_t gfx, int want) {
     int32_t rate = 0, longest = 0;
-    if (!rd(gfx + kDisplayRate, &rate) || !rd(gfx + kMaxInterval, &longest) || rate <= 0 || rate == 120) return;
-    const int32_t r = 120, l = longest * 120 / rate;
+    if (want <= 0 || !rd(gfx + kDisplayRate, &rate) || !rd(gfx + kMaxInterval, &longest) || rate <= 0 || rate == want) return;
+    const int32_t r = want, l = longest > 0 ? longest * want / rate : want / 60;
     std::memcpy(reinterpret_cast<void*>(gfx + kMaxInterval), &l, 4);
     std::memcpy(reinterpret_cast<void*>(gfx + kDisplayRate), &r, 4);
-    NXLOG_I(kTag, "display rate %d -> 120, longest present interval %d -> %d (fps120)", rate, longest, l);
+    NXLOG_I(kTag, "display rate %d -> %d, longest present interval %d -> %d", rate, want, longest, l);
 }
 
 void hook_gameplay_target(::Ctx* c, uint64_t, void*) {
-    const bool f120 = st().fps120;
+    State& s = st();
+    if (s.fps.mode != display::FpsMode::Off) {
+        raise_display_rate(c->x[8], s.fps.display);
+        // A 0 override is "no override" and the title's 60 Hz comes back, so uncapped paces at the cap instead.
+        set_present_interval_hz(s.fps.pace ? s.fps.display : s.fps.cap_floor);
+        s.clear_present_hz = true;
+        c->x[9] = static_cast<uint64_t>(s.fps.target);
+        if (s.stores.fetch_add(1, std::memory_order_relaxed) == 0)
+            NXLOG_I(kTag, "gameplay frame rate target: %d (%s, display %d%s)", s.fps.target,
+                    s.fps.mode == display::FpsMode::Uncapped ? "uncapped" : "fps_target", s.fps.display,
+                    s.fps.exact_step ? ", step = measured frame time" : "");
+        return;
+    }
+    const bool f120 = s.fps120;
     if (f120) {
-        raise_display_rate(c->x[8]);
+        raise_display_rate(c->x[8], 120);
         set_present_interval_hz(120);
+        s.clear_present_hz = true;
     }
     c->x[9] = f120 ? 120 : 60;
-    if (st().stores.fetch_add(1, std::memory_order_relaxed) == 0)
+    if (s.stores.fetch_add(1, std::memory_order_relaxed) == 0)
         NXLOG_I(kTag, "gameplay frame rate target: %d (%s)", f120 ? 120 : 60, f120 ? "fps120" : "fps60");
 }
 
@@ -142,7 +159,14 @@ void hook_step_choice(::Ctx* c, uint64_t, void*) {
     if (!rd(s.base + kTimeManager, &tm) || c->x[19] != tm) return;
     if (!rd(s.base + kGraphics, &gfx) || !rd(gfx + kTargetFps, &target) || target <= 0) return;
     const float period = 60.0f / static_cast<float>(target), e = c->v[0].f[0], chosen = c->v[1].f[0];
-    if (s.smooth) {
+    // [fefw] fps_sync, and uncapped fps_target: the step is the measured frame time, so logic stays at real-time speed when the
+    // frame rate is not the target. Loads (more than 8 steps) keep the game's own rule.
+    if (s.fps.exact_step && e > 0.0f && e <= 8.0f * period) {
+        c->v[1].f[0] = e;
+        s.step_debt = 0.0f;
+        if (s.steps.fetch_add(1, std::memory_order_relaxed) == 0)
+            NXLOG_I(kTag, "time step: the measured frame time (fps_sync / uncapped)");
+    } else if (s.smooth) {
         if (!(e > 0.0f) || e > 8.0f * period) {
             s.step_debt = 0.0f;
         } else {
@@ -289,7 +313,7 @@ void rate_thread() {
         if (!rd(s.base + kGraphics, &gfx) || !rd(gfx + kDisplayRate, &display) || display <= 0) continue;
         const double hz = present_interval_hz_override();
         if (hz > 0 && hz != display) {
-            NXLOG_W(kTag, "the game's display rate is now %d: the runtime follows (fps120)", display);
+            NXLOG_W(kTag, "the game's display rate is now %d: the runtime follows", display);
             set_present_interval_hz(display);
         }
     }
@@ -314,13 +338,32 @@ void play_install(uint64_t base, play::GameHost*, const play::Settings&) {
     filecache_install(base);
     detail_install();   // before the game's file system is set up: the graphics settings files are edited as the RomFS is laid out
     twprobe_start(base);
+    display_log();
+    const bool fps_sync = config_get_bool("fefw", "fps_sync", false);
+    s.fps = display::parse_fps_target(config_get_str("fefw", "fps_target", "0"), fps_sync);
     s.fps60 = config_get_bool("fefw", "fps60", false);
     s.fps120 = config_get_bool("fefw", "fps120", false);
-    if (s.fps60 || s.fps120) s.hook = hook_add_inline(base + kGameplayTargetStore, &hook_gameplay_target);
+    if (s.fps.mode != display::FpsMode::Off) {
+        if (s.fps60 || s.fps120)
+            NXLOG_I(kTag, "[fefw] fps_target wins over fps60 / fps120");
+        s.fps60 = false;
+        s.fps120 = false;
+    }
+    if (s.fps60 || s.fps120 || s.fps.mode != display::FpsMode::Off)
+        s.hook = hook_add_inline(base + kGameplayTargetStore, &hook_gameplay_target);
     // The game only runs at its target when the frame limit lets that many frames through: the shipped [display] fps_limit = 60 held fps120 at
     // 60 without a word in the log. The floor raises a numeric limit below the target (play mode logs it); "auto" and vsync keep the display's say
     // and get a warning there.
-    if (s.fps120) set_frame_cap_floor(120);
+    if (s.fps.mode == display::FpsMode::Uncapped) {
+        set_frame_cap_floor(s.fps.cap_floor);
+        set_present_interval_hz(s.fps.cap_floor);   // 0 would restore the title's 60 Hz; the hook repeats this
+        s.clear_present_hz = true;
+        NXLOG_I(kTag, "uncapped gameplay: logic steps by the measured frame time; present pace and a numeric fps_limit are %d; vsync and auto still follow the display",
+                s.fps.cap_floor);
+    } else if (s.fps.mode == display::FpsMode::Fixed) {
+        set_frame_cap_floor(s.fps.cap_floor);
+        NXLOG_I(kTag, "gameplay target %d fps, display rate %d (menus stay at 60 when that divides)", s.fps.target, s.fps.display);
+    } else if (s.fps120) set_frame_cap_floor(120);
     else if (s.fps60) set_frame_cap_floor(60);
     // smooth_step defaults on at all frame rates (issue 24: the game's own rule drifts when frames are uneven; [fefw] smooth_step = 0 disables it)
     const bool smooth = s.smooth = config_get_bool("fefw", "smooth_step", true);
@@ -337,6 +380,7 @@ void play_install(uint64_t base, play::GameHost*, const play::Settings&) {
     // always installed: frame_step (fefw_frame.cpp) runs from it, and the F1 menu switches frame_fixes while the game runs
     s.step_hook = hook_add_inline(base + kStepChoice, &hook_step_choice);
     frame_install(base);   // fefw_frame.cpp: after the gameplay target hook, both see the same store
+    if (s.fps.mode == display::FpsMode::Uncapped) frame_set_count_from_step(true);
     if (config_get_bool("fefw", "cursor_real_time", true)) {
         s.cursor_x = hook_add_inline(base + kCursorStepX, &hook_cursor_step);
         s.cursor_y = hook_add_inline(base + kCursorStepY, &hook_cursor_step);
@@ -349,10 +393,13 @@ void play_install(uint64_t base, play::GameHost*, const play::Settings&) {
     g_clock_period.store(static_cast<int>(std::clamp<int64_t>(period, 0, 3600)));
     const bool threads = !s.clock_run.exchange(true);   // the clock thread always samples (the F1 menu shows it); it logs when period > 0
     if (threads) std::thread(clock_thread).detach();
-    if (threads && s.fps120) std::thread(rate_thread).detach();
-    NXLOG_I(kTag, "gameplay at %s fps ([fefw] fps60 = %d, fps120 = %d, smooth_step = %d), game clock log every %lld s",
-            s.fps120 ? "120" : s.fps60 ? "60" : "30 (the game's own)", s.fps60 ? 1 : 0, s.fps120 ? 1 : 0, smooth ? 1 : 0,
-            static_cast<long long>(period));
+    if (threads && (s.fps120 || s.fps.mode == display::FpsMode::Fixed)) std::thread(rate_thread).detach();
+    const char* rate_name = s.fps.mode == display::FpsMode::Uncapped ? "uncapped" :
+                            s.fps.mode == display::FpsMode::Fixed    ? "fps_target" :
+                            s.fps120                                 ? "120" :
+                            s.fps60                                  ? "60" : "30 (the game's own)";
+    NXLOG_I(kTag, "gameplay at %s fps ([fefw] fps60 = %d, fps120 = %d, fps_target = %d, smooth_step = %d), game clock log every %lld s",
+            rate_name, s.fps60 ? 1 : 0, s.fps120 ? 1 : 0, s.fps.target, smooth ? 1 : 0, static_cast<long long>(period));
 }
 
 ClockInfo clock_info() {
@@ -382,8 +429,9 @@ void play_remove() {
         if (*h) hook_remove(*h);
         *h = 0;
     }
-    if (s.fps120) set_present_interval_hz(0);
+    if (s.fps120 || s.clear_present_hz) set_present_interval_hz(0);
     set_frame_cap_floor(0);
+    frame_set_count_from_step(false);
     s.clock_run.store(false);
 }
 
