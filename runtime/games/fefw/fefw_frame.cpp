@@ -116,6 +116,7 @@ struct State {
     uint64_t base = 0x7100000000ull;
     bool installed = false;
     std::atomic<bool> on{true};
+    std::atomic<bool> count_from_step{false};   // [fefw] fps_target = uncapped: counts follow the measured step
     uint32_t skip = 0;                          // groups left alone (bit per Group)
     std::atomic<int> native{0};                 // the target the game asked for last (0: none seen)
     std::atomic<float> s{1.0f};                 // the frame's share of a 1/30 s step
@@ -585,8 +586,13 @@ void frame_step(float step, int target) {
     spine_try_install();
     int native = s.native.load(std::memory_order_relaxed);
     if (native <= 0) native = target;
-    const float sc = std::clamp(static_cast<float>(native) / static_cast<float>(target), 0.125f, 1.0f);
-    const float sf = (!full(sc) && step > 0.0f) ? std::clamp(step * static_cast<float>(native) / 60.0f, 0.125f, 1.0f) : sc;
+    float sc = std::clamp(static_cast<float>(native) / static_cast<float>(target), 0.125f, 1.0f);
+    float sf = (!full(sc) && step > 0.0f) ? std::clamp(step * static_cast<float>(native) / 60.0f, 0.125f, 1.0f) : sc;
+    // Uncapped: the stored target is only the ceiling the per-frame fixes were built for. Counts follow the step actually taken.
+    if (s.count_from_step.load(std::memory_order_relaxed) && step > 0.0f && native > 0) {
+        sc = std::clamp(step * static_cast<float>(native) / 60.0f, 0.125f, 1.0f);
+        sf = sc;
+    }
     s.s.store(sf, std::memory_order_relaxed);
     s.s_count.store(sc, std::memory_order_relaxed);
     bool tick = true;
@@ -603,6 +609,8 @@ void frame_step(float step, int target) {
 void frame_set_enabled(bool on) {
     if (st().on.exchange(on) != on) NXLOG_I(kTag, "[live] frame-rate fixes %s", on ? "on" : "off");
 }
+
+void frame_set_count_from_step(bool on) { st().count_from_step.store(on, std::memory_order_relaxed); }
 
 FrameFixInfo frame_info() {
     const State& s = st();

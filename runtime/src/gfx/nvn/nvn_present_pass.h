@@ -4,7 +4,8 @@
 // the source region src_crop, stretched over the whole destination, or letterboxed when keep_aspect is set (black bars).
 //
 // Filtering: linear when the picture size in destination pixels differs from the crop size, nearest when it is equal (an exact
-// 1:1 copy). The source view must be a UNORM view: the texel bytes are shown as written, with no colour space conversion. Alpha
+// 1:1 copy), unless [fefw] output_filter / aa / msaa forces one or the other. [fefw] integer_scale letterboxes to a whole multiple
+// of the source. The source view must be a UNORM view: the texel bytes are shown as written, with no colour space conversion. Alpha
 // of the output is forced to 1.
 //
 // Descriptors: a ring of 16 combined-image-sampler sets, rewritten before each record. The ring must be longer than the number of
