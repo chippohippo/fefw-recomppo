@@ -153,6 +153,7 @@ void hook_step_choice(::Ctx* c, uint64_t, void*) {
                 NXLOG_I(kTag, "time step: the game's step plus a quarter of the time it owes (smooth_step)");
         }
     }
+    qol_apply_step(&c->v[1].f[0], period);   // [qol] speed / turbo / battle and cutscene skip, before the per-frame amounts
     frame_step(c->v[1].f[0], target);   // fefw_frame.cpp: the per-frame amounts follow the step taken
     if (s.step_csv) {
         LARGE_INTEGER q, f;
@@ -309,6 +310,7 @@ void play_install(uint64_t base, play::GameHost*, const play::Settings&) {
     int (*volatile write_profile)(void) = &__llvm_profile_write_file;
     if (write_profile != &nxrt_no_profile_write) tt::set_exit_handler(&exit_writing_profile);
     s.base = base;
+    qol_install(base);   // [qol] file edits and the talk-step hook, before frame_install registers its own talk hook
     res_install(base);
     crowd_install(base);
     filecache_install(base);
@@ -345,6 +347,7 @@ void play_install(uint64_t base, play::GameHost*, const play::Settings&) {
         s.movie_select = hook_add_inline(base + kMovieSelect, &hook_movie_select);
         s.movie_count = hook_add_inline(base + kMovieCount, &hook_movie_count);
     }
+    qol_install_maps(base);   // after cursor_real_time, so a faster cursor multiplies the step that hook already chose
     const int64_t period = config_get_int("fefw", "clock_log", 10);
     g_clock_period.store(static_cast<int>(std::clamp<int64_t>(period, 0, 3600)));
     const bool threads = !s.clock_run.exchange(true);   // the clock thread always samples (the F1 menu shows it); it logs when period > 0
@@ -376,6 +379,7 @@ void set_clock_log(int period_s) {
 
 void play_remove() {
     State& s = st();
+    qol_remove();
     wide_remove();
     crowd_remove();
     for (uint32_t* h : {&s.hook, &s.movie_select, &s.movie_count, &s.step_hook, &s.cursor_x, &s.cursor_y}) {
