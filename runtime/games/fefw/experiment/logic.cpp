@@ -1122,10 +1122,13 @@ IronmanPoll ironman_poll(std::vector<std::pair<std::string, IronmanSlot>>& slots
         const std::string canon_s = fs_utf8(canon);
         if (real_s.size() < canon_s.size() || real_s.compare(0, canon_s.size(), canon_s) != 0) continue;
         if (real_s.size() > canon_s.size() && real_s[canon_s.size()] != '/') continue;
-        std::ifstream in(abs, std::ios::binary);
         std::vector<uint8_t> bytes(static_cast<size_t>(sz));
-        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!in) continue;
+        {
+            // Windows will not rename or replace a file that is still open, so the read has to finish first.
+            std::ifstream in(abs, std::ios::binary);
+            in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            if (!in) continue;
+        }
         ++seen_files;
         IronmanSlot* slot = find_slot(slots, rel);
         if (!slot) {
