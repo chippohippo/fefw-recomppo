@@ -51,6 +51,30 @@ std::filesystem::path fs_path(const std::string& s) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
 }
 
+// POSIX rename replaces the destination. Windows rename fails when it already exists, so a restore or a second
+// state write would leave the old file in place. Move the old file aside, put the new one in its place, then drop the aside copy.
+bool replace_file(const std::filesystem::path& tmp, const std::filesystem::path& dest, std::error_code& ec) {
+    namespace fs = std::filesystem;
+    fs::rename(tmp, dest, ec);
+    if (!ec) return true;
+    std::error_code exists_ec;
+    if (!fs::exists(dest, exists_ec)) return false;
+    fs::path bak = dest;
+    bak += ".experiment-bak";
+    std::error_code ignore;
+    fs::remove(bak, ignore);
+    fs::rename(dest, bak, ec);
+    if (ec) return false;
+    fs::rename(tmp, dest, ec);
+    if (ec) {
+        std::error_code back;
+        fs::rename(bak, dest, back);
+        return false;
+    }
+    fs::remove(bak, ignore);
+    return true;
+}
+
 std::string fs_utf8(const std::filesystem::path& p) {
     const std::u8string u = p.generic_u8string();
     return std::string(reinterpret_cast<const char*>(u.data()), u.size());
@@ -1136,9 +1160,9 @@ IronmanPoll ironman_poll(std::vector<std::pair<std::string, IronmanSlot>>& slots
                     continue;
                 }
             }
-            fs::rename(tmp, abs, ie);
-            if (ie) {
-                fs::remove(tmp, ie);
+            if (!replace_file(tmp, abs, ie)) {
+                std::error_code drop;
+                fs::remove(tmp, drop);
                 poll.lines += rel + ": could not replace the rolled-back save\n";
                 continue;
             }
@@ -1185,8 +1209,7 @@ bool ironman_save(const std::vector<std::pair<std::string, IronmanSlot>>& slots,
             return false;
         }
     }
-    fs::rename(tmp, state, ec);
-    if (ec) {
+    if (!replace_file(tmp, state, ec)) {
         if (err) *err = ec.message();
         return false;
     }

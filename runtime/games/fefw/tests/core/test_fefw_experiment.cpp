@@ -422,6 +422,7 @@ static int run_experiment_selftest() {
     EXPECT(poll.adopted == 1);
     std::string err;
     EXPECT(ironman_save(book, state_s, &err));
+    EXPECT(ironman_save(book, state_s, &err));   // a second write has to replace state.txt, which Windows rename will not do
     std::vector<std::pair<std::string, IronmanSlot>> loaded;
     EXPECT(ironman_load(&loaded, state_s, &err));
     EXPECT(loaded.size() == 1 && loaded[0].second.bytes == body_b);
