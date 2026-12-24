@@ -29,6 +29,7 @@ bool same_text(const std::string& a, const char* b) {
     }
     return true;
 }
+bool same_text(const std::string& a, const std::string& b) { return same_text(a, b.c_str()); }
 
 void note_from(bool ok, const std::string& err, const char* ok_text) {
     if (!ok) g_note = err.empty() ? "Could not save that." : err;
