@@ -1623,6 +1623,7 @@ bool start(const StartOptions& opt) {
                 } else {
                     st.overlay->add_panel("Settings", [] { draw_settings_page(g_host); });
                 }
+                if (const GamePlay* gp = game_play(); gp && gp->bind_overlay) gp->bind_overlay(st.overlay.get());
                 st.overlay->install_on_renderer();
                 apply_fps_counter(st.settings.fps);
                 if (st.window) update::start();   // a newer release? (the overlay says so; not in headless test runs)

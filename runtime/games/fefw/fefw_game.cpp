@@ -142,6 +142,7 @@ void frame_all(bool, double, play::GameFrame*) {
     was_deferred = deferred;
     hid::jc2_mouse_defer_clicks(deferred);
     uipanes_frame();
+    experiment_frame();
 }
 
 // The picture's shape for play mode's pointer geometry (window <-> picture, the Joy-Con 2 mouse's pointer hand-over): the output when it
@@ -162,6 +163,7 @@ const play::GamePlay& game_play() {
         p.remove = &remove_all;
         p.frame = &frame_all;
         p.settings_menu = &settings_menu;
+        p.bind_overlay = &experiment_bind_overlay;
         p.display_live = &display_live;   // fefw_menu.cpp: the F1 menu in place of the base settings page
         return p;
     }();
