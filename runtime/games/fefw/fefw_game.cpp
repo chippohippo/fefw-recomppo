@@ -19,7 +19,8 @@ namespace {
 // The game reads only the Switch pad, so every key presses a Switch button or pushes a stick (a key pushes it all the way). The game module
 // has no menu or play detection, so play mode's context stays `menu` (play.cpp: no ProcessInput hook) and every binding is in
 // [bindings.all], which works in menus and in the plaza alike. Clear of the runtime's own keys: F1 (this menu), F2 (frame rate counter),
-// Alt+Enter (full screen). The first key of a button is the one the keyboard prompts show (prompt_resolve.cpp input_for_button).
+// F3 (the mod menu, [mods] menu_key), Alt+Enter (full screen). The first key of a button is the one the keyboard prompts show
+// (prompt_resolve.cpp input_for_button).
 struct FactoryKey {
     const char* key;      // SDL scancode name
     play::Act act;

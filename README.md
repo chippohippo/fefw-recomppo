@@ -129,7 +129,7 @@ processors (Core 2, AMD Phenom) are not supported; Setup and `fefw.exe` say so i
 - A launcher that sets everything up from your dump, with nothing else to install
 - The game in all its languages, and your own dumped DLC
 - RomFS mods, exefs code patches and DLL code mods, with a built-in mod manager and browser in the launcher
-- An in-game settings overlay (**F1**)
+- An in-game settings overlay (**F1**) and a mod menu (**F3**) for optional features and mod profiles
 
 **Linux and handhelds**
 
@@ -152,8 +152,9 @@ hand.
 
 ### Controls
 
-Any controller works, and so do the keyboard and mouse, with no setup. **F1** opens the settings, **F2** shows the frame rate and
-**Alt+Enter** switches full screen. [docs/CONTROLS.md](docs/CONTROLS.md) lists the keys and mouse controls and how to change them.
+Any controller works, and so do the keyboard and mouse, with no setup. **F1** opens the settings, **F2** shows the frame rate,
+**F3** opens the mod menu and **Alt+Enter** switches full screen. [docs/CONTROLS.md](docs/CONTROLS.md) lists the keys and mouse
+controls and how to change them.
 
 ### DLC and mods
 

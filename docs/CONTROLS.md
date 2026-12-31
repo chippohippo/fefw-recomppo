@@ -23,8 +23,8 @@ buttons the game knows:
 | 1 2 3 4, or numpad 8 2 4 6 | D-pad up, down, left, right | |
 | V / B | Left / right stick click | |
 
-The movement keys push the stick all the way. **F1** (settings), **F2** (frame rate counter) and **Alt+Enter** (full screen) are
-the runtime's own keys. **F1 > Controls** lists the keys as they are now. To leave the game cleanly, use **Quit game** at the
+The movement keys push the stick all the way. **F1** (settings), **F2** (frame rate counter), **F3** (mod menu) and **Alt+Enter**
+(full screen) are the runtime's own keys. **F1 > Controls** lists the keys as they are now. To leave the game cleanly, use **Quit game** at the
 bottom of the F1 menu (click it twice) or close the window (**Alt+F4**): both save the settings and end the game normally.
 
 To change a key, close the game and edit `[bindings.all]` in `controls.ini` in the run folder (the game creates it on its first
