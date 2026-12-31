@@ -524,5 +524,3 @@ NXTEST(small_request_does_not_spill) {
     big.raw.assign(3000, std::uint8_t{1});
     CHECK(big.raw.spilled());
 }
-
-}  // namespace
