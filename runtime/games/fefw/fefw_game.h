@@ -192,6 +192,15 @@ void qol_apply_step(float* step, float period);
 void experiment_install();
 void experiment_frame();
 void experiment_bind_overlay(gfx::Overlay* overlay);
+void experiment_draw_hud();            // the experiment HUD, for a combined overlay callback
+bool experiment_wants_hud();
+int experiment_hud_hotkey();           // SDL scancode of the console key, or 0
+void experiment_note_forecast(int shown);   // live displayed hit, when [experiment] hit_rate is on
+
+// fefw_tactics.cpp: danger zone and live combat forecast ([tactics], all off by default).
+void tactics_install(uint64_t base);
+void tactics_frame();
+void tactics_bind_overlay(gfx::Overlay* overlay);
 
 // fefw_prompts.cpp: the button glyphs of the game's text follow the controller in use ([prompts] style; notes/prompts.md)
 void prompts_install(play::GameHost* host);

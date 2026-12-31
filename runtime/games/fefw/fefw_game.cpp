@@ -146,6 +146,7 @@ void frame_all(bool, double, play::GameFrame*) {
     hid::jc2_mouse_defer_clicks(deferred);
     uipanes_frame();
     experiment_frame();
+    tactics_frame();
 }
 
 // The picture's shape for play mode's pointer geometry (window <-> picture, the Joy-Con 2 mouse's pointer hand-over): the output when it
@@ -160,6 +161,7 @@ play::DisplayLive display_live() {
 
 void bind_overlays(gfx::Overlay* overlay) {
     experiment_bind_overlay(overlay);
+    tactics_bind_overlay(overlay);
     if (overlay) saveedit_bind(*overlay);
 }
 
