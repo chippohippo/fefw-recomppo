@@ -2,7 +2,7 @@
 
 The mod menu and the feature registry live in `runtime/include/nxrt/features.h`. Another stream registers a feature with one call. The menu lists it, the ini stores it, and the feature stays off until a player turns it on.
 
-Press **F3** in game (`[mods] menu_key`) to open the menu. **F1** is still the settings menu. **Esc** or the same key closes the mod menu. While it is open the game gets no input, the same way as F1.
+Press **F9** in game (`[mods] menu_key`) to open the menu. **F1** is still the settings menu. **Esc** or the same key closes the mod menu. While it is open the game gets no input, the same way as F1.
 
 ## Register a feature
 
@@ -34,6 +34,7 @@ void register_features() {
 | `section` | Ini section. Omitted means `features`. |
 | `key` | Ini key. Omitted means `id`. |
 | `apply` | `Live`: `on_change` runs at startup and whenever the value changes. `Restart` (the default): the menu saves the key, and the feature reads `enabled()` the next time it sets itself up. |
+| `off_value` / `on_value` | Optional. When set, the menu writes these strings instead of `false` / `true`, and any other value that is not `off_value` counts as on. Use this for keys such as `battle_skip = instant` or `speed = 3`. |
 | `on_change` | Optional. Ignored for `Restart`. The function and the `user` pointer stay valid for the process. It runs on the thread that toggled the feature (the presenting thread, from the menu) or on the thread that called `apply_startup`. |
 
 The default is off. There is no way to register a feature that starts on. The value is read like every other key: environment variable `NXRT_<SECTION>_<KEY>`, then the ini (`fefw.ini` for this game), then off. `set_enabled` writes the ini when a file is in use.
@@ -77,13 +78,13 @@ data extra
 
 Creating a profile from the menu writes a file that lists every mod installed at that moment and no data folder, then selects it. Ticking a row rewrites that file. Both are saved immediately and take effect on the next launch.
 
-`[mods] menu_key` is the hotkey (an SDL scancode name, default `F3`, or `none` to disable it). It will not share F1. F2 is the frame-rate counter and is handled before this key, so leave F2 alone too.
+`[mods] menu_key` is the hotkey (an SDL scancode name, default `F9`, or `none` to disable it). It will not share F1. F2 is the frame-rate counter and is handled before this key, so leave F2 alone too.
 
 ## Keys
 
 | Section | Key | Default | Meaning |
 | --- | --- | --- | --- |
-| `mods` | `menu_key` | `F3` | Hotkey for the mod menu. `none` disables it. |
+| `mods` | `menu_key` | `F9` | Hotkey for the mod menu. `none` disables it. |
 | `mods` | `profile` | `all` | `all`, `none`, or a profile name. |
 | `mods` | `profiles` | `<mods>/profiles` | Folder of `<name>.txt` profiles. |
 | `mods` | `data` | `<mods>/data` | Folder whose subdirectories are loose data mods. |
@@ -93,4 +94,24 @@ Creating a profile from the menu writes a file that lists every mod installed at
 
 `runtime/tests/test_features.cpp` (group `features`) covers registration, the default of off, ini and environment overrides, live callbacks, and profile loading. Run it with `nxrt_tests.exe features`.
 
-The menu itself needs a Windows build and a game window: press F3, tick a feature, and confirm the key landed in `fefw.ini`. A `Live` feature's callback runs without a restart. A profile change shows up in the next launch's log as `mod profile '...'` and one `RomFS from` or `data from` line per mount.
+The menu itself needs a Windows build and a game window: press F9, tick a feature, and confirm the key landed in `fefw.ini`. A `Live` feature's callback runs without a restart. A profile change shows up in the next launch's log as `mod profile '...'` and one `RomFS from` or `data from` line per mount.
+
+## Default hotkeys
+
+Every one of these is configurable. F3 is left unbound so a player can assign it.
+
+| Key | Default action | Config |
+| --- | --- | --- |
+| F1 | Settings menu | `[gfx] overlay_key` |
+| F2 | Frame-rate counter | `[fps] key` in `controls.ini` |
+| F3 | Unbound | |
+| F4 | Hold for battle / cutscene skip | `[qol] skip_key` |
+| F5 | Hold for turbo | `[qol] turbo_key` |
+| F6 | Save editor | `[fefw] save_editor_key` |
+| F7 | Experiment console | `[experiment] console_key` |
+| F8 | Undo battle-map cursor | `[qol] undo_cursor_key` |
+| F9 | Mod menu | `[mods] menu_key` |
+| F10 | Cycle button-prompt style, when `[pc] shortcuts` is on | |
+| F11 | Fullscreen, when `[pc] shortcuts` is on | |
+| F12 | Screenshot, when `[pc] shortcuts` is on | |
+| Alt+Enter | Full screen | |

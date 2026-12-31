@@ -61,7 +61,7 @@ struct Cfg {
     float speed = 1.f;
     bool turbo = false;
     float turbo_scale = 3.f;
-    Hotkey turbo_key = Hotkey::F3;
+    Hotkey turbo_key = Hotkey::F5;
     Pace battle = Pace::Off;
     Pace cutscene = Pace::Off;
     float skip_override = 0.f;
@@ -216,7 +216,7 @@ Cfg read_cfg() {
     c.speed = read_scale("speed", 1.f, 1.f, 4.f);
     c.turbo = config_get_bool("qol", "turbo", false);
     c.turbo_scale = read_scale("turbo_scale", 3.f, 1.f, 8.f);
-    c.turbo_key = read_key("turbo_key", Hotkey::F3);
+    c.turbo_key = read_key("turbo_key", Hotkey::F5);
     c.battle = qol::parse_pace(config_get_str("qol", "battle_skip", "off").c_str());
     c.cutscene = qol::parse_pace(config_get_str("qol", "cutscene", "off").c_str());
     c.skip_override = config_has("qol", "skip_scale") ? static_cast<float>(config_get_double("qol", "skip_scale", 0)) : 0.f;

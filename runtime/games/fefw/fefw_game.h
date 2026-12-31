@@ -198,6 +198,9 @@ void prompts_install(play::GameHost* host);
 void prompts_remove();
 void prompts_frame();      // main thread, once per frame (GamePlay::frame)
 
+// fefw_features.cpp: registers every optional feature with nxrt::features so the mod menu can toggle it.
+void register_fefw_features();
+
 // fefw_saveedit.cpp: the in-game save editor ([fefw] save_editor, off until that key is set). SAVEEDIT local toggle.
 void saveedit_bind(gfx::Overlay& overlay);
 // True when this frame belongs to the save editor, so the F1 menu stays out of the way.

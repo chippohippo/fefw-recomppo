@@ -7,6 +7,7 @@
 
 #include <windows.h>
 
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_scancode.h>
 
 #include <algorithm>
@@ -121,6 +122,24 @@ exp::Options read_options() {
     o.console = config_get_bool("experiment", "console", false);
     o.cheats = config_get_bool("experiment", "cheats", false);
     return o;
+}
+
+int console_hotkey() {
+    const std::string key = config_get_str("experiment", "console_key", "F7");
+    if (key.empty() || key == "none" || key == "None") return 0;
+    const SDL_Scancode sc = SDL_GetScancodeFromName(key.c_str());
+    if (sc == SDL_SCANCODE_UNKNOWN) {
+        NXLOG_W(kTag, "unknown [experiment] console_key '%s': using F7", key.c_str());
+        return SDL_SCANCODE_F7;
+    }
+    return static_cast<int>(sc);
+}
+
+std::string console_hotkey_name() {
+    const int sc = console_hotkey();
+    if (!sc) return "none";
+    const char* name = SDL_GetScancodeName(static_cast<SDL_Scancode>(sc));
+    return name && *name ? name : "F7";
 }
 
 const char* randomizer_name(exp::Randomizer r) {
@@ -286,7 +305,7 @@ void draw_console() {
     ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.55f), ImGuiCond_Once, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(540.f, 320.f), ImGuiCond_Once);
     ImGui::Begin("Experiment console", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::TextUnformatted("F3 or Esc closes it. help lists the commands.");
+    ImGui::TextUnformatted((console_hotkey_name() + " or Esc closes it. help lists the commands.").c_str());
     ImGui::Separator();
     const int from = std::max(0, static_cast<int>(g_history.size()) - 12);
     for (int i = from; i < static_cast<int>(g_history.size()); ++i) ImGui::TextWrapped("%s", g_history[static_cast<size_t>(i)].c_str());
@@ -312,8 +331,9 @@ void hud_draw() {
         if (g_opt.ironman) iron = g_status;
     }
     if (g_opt.console && !g_console_open) {
-        if (!hit.empty()) hit += "\nF3  console";
-        else hit = "F3  console";
+        const std::string tip = console_hotkey_name() + "  console";
+        if (!hit.empty()) hit += "\n" + tip;
+        else hit = tip;
     }
     draw_panel(12.f, 48.f, false, false, hit);
     draw_panel(12.f, 12.f, false, true, battle);
@@ -401,7 +421,7 @@ void experiment_install() {
     }
     if (g_opt.randomizer == exp::Randomizer::Growths || g_opt.randomizer == exp::Randomizer::All)
         write_text(join_home("experiment-growths.txt"), "", false);
-    if (g_overlay && g_opt.any_hud()) g_overlay->set_hud(&hud_draw, true, g_opt.console ? SDL_SCANCODE_F3 : 0);
+    if (g_overlay && g_opt.any_hud()) g_overlay->set_hud(&hud_draw, true, g_opt.console ? console_hotkey() : 0);
     if (!g_opt.any_data()) return;
     if (!services::modapi::add_runtime_edit("experiment", &match_edit, &edit_gamedata, nullptr))
         NXLOG_W(kTag, "too late to edit game data; the randomizer and challenge rules apply at the next start");
@@ -423,7 +443,7 @@ void experiment_bind_overlay(gfx::Overlay* overlay) {
     g_overlay = overlay;
     // Play mode creates the overlay before the game install, and the other way around in tests: either call can be first.
     if (!g_installed || !overlay || !g_opt.any_hud()) return;
-    overlay->set_hud(&hud_draw, true, g_opt.console ? SDL_SCANCODE_F3 : 0);
+    overlay->set_hud(&hud_draw, true, g_opt.console ? console_hotkey() : 0);
 }
 
 }  // namespace nxrt::games::fefw

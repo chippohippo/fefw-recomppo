@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Optional features and mod profiles.
 //
-// Another stream turns a feature on from fefw.ini and from the in-game mod menu (F3, [mods] menu_key)
+// Another stream turns a feature on from fefw.ini and from the in-game mod menu (F9, [mods] menu_key)
 // by registering it here. The whole call is add(); the feature then reads enabled(). Every feature
 // defaults to off. The ini key is [section] key (section defaults to "features", key defaults to the
 // id). The environment variable NXRT_<SECTION>_<KEY> wins over the ini, as for every other key.
+// off_value / on_value keep a non-boolean key working: the menu writes those strings, and any other
+// value that is not the off value counts as on (so battle_skip = instant stays on).
 //
 // Register from a function that already runs: the game's install (GamePlay::install) or a code mod's
 // nxmod_init. A static constructor in a static library is not enough: the linker drops the file when
@@ -43,6 +45,8 @@ struct Desc {
     ChangeFn on_change = nullptr;       // Live only; ignored for Restart
     void* user = nullptr;
     Apply apply = Apply::Restart;
+    const char* off_value = nullptr;    // written when the menu turns it off; null means "false"
+    const char* on_value = nullptr;     // written when the menu turns it on; null means "true"
 };
 
 // False when the id, name or ini key is missing or invalid, the id or the section+key is already

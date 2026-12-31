@@ -36,6 +36,8 @@ struct Feature {
     ChangeFn on_change = nullptr;
     void* user = nullptr;
     Apply apply = Apply::Restart;
+    std::string off_value;
+    std::string on_value;
 };
 
 struct Lists {
@@ -145,7 +147,16 @@ void invoke(ChangeFn fn, bool on, void* user, const std::string& id) {
     }
 }
 
-bool read_on(const Feature& f) { return config_get_bool(f.section.c_str(), f.key.c_str(), false); }
+bool valued(const Feature& f) { return !f.off_value.empty() || !f.on_value.empty(); }
+
+bool read_on(const Feature& f) {
+    if (!valued(f)) return config_get_bool(f.section.c_str(), f.key.c_str(), false);
+    if (!config_has(f.section.c_str(), f.key.c_str())) return false;
+    const std::string v = trim(config_get_str(f.section.c_str(), f.key.c_str(), ""));
+    if (v.empty()) return false;
+    if (!f.off_value.empty() && ieq(v, f.off_value)) return false;
+    return true;
+}
 
 // ---- profiles file -----------------------------------------------------------------------------------------------
 
@@ -518,6 +529,8 @@ bool add(const Desc& desc) {
         f.on_change = desc.on_change;
         f.user = desc.user;
         f.apply = desc.apply;
+        f.off_value = desc.off_value ? desc.off_value : "";
+        f.on_value = desc.on_value ? desc.on_value : "";
         if (s.started && f.apply == Apply::Live) {
             fire = f.on_change;
             user = f.user;
@@ -551,9 +564,10 @@ bool set_enabled(const char* id, bool on, std::string* err) {
         f = *found;
     }
     const bool prev = read_on(f);
-    const char* text = on ? "true" : "false";
+    const std::string text = valued(f) ? (on ? (f.on_value.empty() ? "true" : f.on_value) : (f.off_value.empty() ? "false" : f.off_value))
+                                       : (on ? "true" : "false");
     const std::string path = config_file_path();
-    config_set(f.section.c_str(), f.key.c_str(), text);
+    config_set(f.section.c_str(), f.key.c_str(), text.c_str());
     std::string write_err;
     bool wrote = true;
     if (!path.empty()) wrote = config_write(f.section.c_str(), f.key.c_str(), text, &write_err);

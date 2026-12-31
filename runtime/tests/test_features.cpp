@@ -127,6 +127,36 @@ NXTEST(ini_and_toggle_and_env) {
     CHECK(!nxrt::features::enabled("demo"));
 }
 
+NXTEST(valued_keys_keep_custom_ini_values) {
+    Temp t;
+    t.write_ini("[qol]\nbattle_skip = instant\nspeed = 3\n");
+    t.reload();
+    nxrt::features::Desc skip;
+    skip.id = "qol_battle_skip";
+    skip.name = "Battle skip";
+    skip.section = "qol";
+    skip.key = "battle_skip";
+    skip.off_value = "off";
+    skip.on_value = "fast";
+    CHECK(nxrt::features::add(skip));
+    CHECK(nxrt::features::enabled("qol_battle_skip"));
+    nxrt::features::Desc speed;
+    speed.id = "qol_speed";
+    speed.name = "Game clock speed";
+    speed.section = "qol";
+    speed.key = "speed";
+    speed.off_value = "1";
+    speed.on_value = "2";
+    CHECK(nxrt::features::add(speed));
+    CHECK(nxrt::features::enabled("qol_speed"));
+    std::string err;
+    CHECK(nxrt::features::set_enabled("qol_battle_skip", false, &err));
+    CHECK(!nxrt::features::enabled("qol_battle_skip"));
+    CHECK(contains(slurp(t.ini()), "battle_skip = off"));
+    CHECK(nxrt::features::set_enabled("qol_speed", true, &err));
+    CHECK(contains(slurp(t.ini()), "speed = 2"));
+}
+
 NXTEST(live_callback_runs_at_startup_and_on_change) {
     Temp t;
     CHECK(nxrt::features::add(demo(true)));

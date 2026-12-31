@@ -42,7 +42,7 @@ rights as the game: only install mods you trust. `[fs] dll_mods = false` in `fef
 
 ## Optional features and profiles
 
-**F3** opens a menu of optional features (each one off until you turn it on) and of mod profiles. A profile named in
+**F9** opens a menu of optional features (each one off until you turn it on) and of mod profiles. A profile named in
 `fefw.ini` under `[mods] profile` loads only the RomFS mods and loose data folders it lists; `all` (the default) loads every
 installed mod, which is the behaviour above. Profile changes and features that say "next launch" apply the next time the game
 starts. Writing a feature, and the profile file format, are in [FEATURES.md](FEATURES.md).

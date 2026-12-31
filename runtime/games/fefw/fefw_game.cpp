@@ -2,6 +2,7 @@
 // Fire Emblem: Fortune's Weave: the whole game module as one nxrt::game::Info (fefw_game.h). Play-mode hooks come here as they are found.
 #include "fefw_game.h"
 #include "nxrt/jc2_mouse.h"
+#include "nxrt/overlay.h"
 
 #include <chrono>
 #include <string>
@@ -19,7 +20,7 @@ namespace {
 // The game reads only the Switch pad, so every key presses a Switch button or pushes a stick (a key pushes it all the way). The game module
 // has no menu or play detection, so play mode's context stays `menu` (play.cpp: no ProcessInput hook) and every binding is in
 // [bindings.all], which works in menus and in the plaza alike. Clear of the runtime's own keys: F1 (this menu), F2 (frame rate counter),
-// F3 (the mod menu, [mods] menu_key), Alt+Enter (full screen). The first key of a button is the one the keyboard prompts show
+// F9 (the mod menu, [mods] menu_key), Alt+Enter (full screen). The first key of a button is the one the keyboard prompts show
 // (prompt_resolve.cpp input_for_button).
 struct FactoryKey {
     const char* key;      // SDL scancode name
@@ -103,6 +104,7 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     uipanes_install(base);
     camlook_install(base, host);
     prompts_install(host);
+    register_fefw_features();
 }
 void remove_all() {
     prompts_remove();

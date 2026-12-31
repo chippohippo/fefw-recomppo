@@ -289,10 +289,10 @@ struct Overlay::Impl {
     float ui_scale = 0.f;             // 0: not applied yet
     bool backend_ready = false;
     std::atomic<bool> visible{false};
-    std::atomic<bool> features_open{false};   // the mod menu (F3), drawn instead of the settings menu while visible
+    std::atomic<bool> features_open{false};   // the mod menu (F9), drawn instead of the settings menu while visible
     std::mutex mu;                    // guards the ImGui context: events arrive on the game's main thread, drawing happens on the presenting thread
     int toggle_sc = SDL_SCANCODE_F1;
-    int features_sc = SDL_SCANCODE_UNKNOWN;   // [mods] menu_key, default F3; UNKNOWN when the mod menu key is off
+    int features_sc = SDL_SCANCODE_UNKNOWN;   // [mods] menu_key, default F9; UNKNOWN when the mod menu key is off
     int trace_sc = SDL_SCANCODE_UNKNOWN;   // [gfx] trace_key: trace the next frame (draws, shaders, targets) into the log
     int extra_sc = 0;                      // SAVEEDIT: a second hotkey (0 = none); it never reaches the game
     std::function<void()> extra_fn;
@@ -544,18 +544,18 @@ bool same_key_name(const std::string& a, const char* b) {
     return i == a.size();
 }
 
-// [mods] menu_key. "none" or empty turns the mod menu key off. A name SDL does not know, or the settings key, falls back to F3
-// (F4 when that is the settings key) so the two menus never share a key.
+// [mods] menu_key. "none" or empty turns the mod menu key off. A name SDL does not know, or the settings key, falls back to F9
+// (F5 when that is the settings key) so the two menus never share a key.
 int mod_menu_scancode(int settings_sc) {
-    const std::string key = config_get_str("mods", "menu_key", "F3");
+    const std::string key = config_get_str("mods", "menu_key", "F9");
     if (key.empty() || same_key_name(key, "none")) return SDL_SCANCODE_UNKNOWN;
     SDL_Scancode sc = SDL_GetScancodeFromName(key.c_str());
     if (sc == SDL_SCANCODE_UNKNOWN) {
-        NXLOG_W(kTag, "unknown [mods] menu_key '%s': using F3", key.c_str());
-        sc = SDL_SCANCODE_F3;
+        NXLOG_W(kTag, "unknown [mods] menu_key '%s': using F9", key.c_str());
+        sc = SDL_SCANCODE_F9;
     }
     if (sc == settings_sc) {
-        const SDL_Scancode alt = settings_sc == SDL_SCANCODE_F3 ? SDL_SCANCODE_F4 : SDL_SCANCODE_F3;
+        const SDL_Scancode alt = settings_sc == SDL_SCANCODE_F9 ? SDL_SCANCODE_F5 : SDL_SCANCODE_F9;
         const std::string alt_name = SDL_GetScancodeName(alt);
         NXLOG_W(kTag, "[mods] menu_key is the settings key; the mod menu uses %s", alt_name.c_str());
         sc = alt;

@@ -50,7 +50,7 @@ bool draw_feature_menu() {
         return !open;
     }
 
-    const std::string hotkey = nxrt::config_get_str("mods", "menu_key", "F3");
+    const std::string hotkey = nxrt::config_get_str("mods", "menu_key", "F9");
     const bool hotkey_off = hotkey.empty() || same_text(hotkey, "none");
     if (hotkey_off) ImGui::TextWrapped("Optional features and mod profiles. Each feature is off until you turn it on. Close with Esc.");
     else ImGui::TextWrapped("Optional features and mod profiles. Each feature is off until you turn it on. Close with %s or Esc.", hotkey.c_str());
