@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 #include <string>
 #include <type_traits>
@@ -46,6 +47,7 @@ public:
     using value_type = T;
 
     SmallVec() : n_(0), cap_(N), data_(nullptr) { data_ = inl(); }
+    SmallVec(std::initializer_list<T> init) : SmallVec() { assign(init.begin(), init.end()); }
     SmallVec(const SmallVec& o) : SmallVec() { assign(o.begin(), o.end()); }
     SmallVec(SmallVec&& o) noexcept : SmallVec() { take(o); }
     ~SmallVec() { release(); }
@@ -66,6 +68,10 @@ public:
     template <class A>
     SmallVec& operator=(const std::vector<T, A>& v) {
         assign(v.data(), v.data() + v.size());
+        return *this;
+    }
+    SmallVec& operator=(std::initializer_list<T> init) {
+        assign(init.begin(), init.end());
         return *this;
     }
 

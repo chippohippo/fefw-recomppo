@@ -93,7 +93,7 @@ uint32_t rd32(const V& v, size_t off) {
     return x;
 }
 
-template <class V, class T>
+template <class T, class V>
 void push_raw(V& v, T x) {
     const size_t o = v.size();
     v.resize(o + sizeof(T));
