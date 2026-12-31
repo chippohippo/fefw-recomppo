@@ -188,6 +188,14 @@ void qol_install_maps(uint64_t base);
 void qol_remove();
 void qol_apply_step(float* step, float period);
 
+// fefw_rewind.cpp: optional unit-move undo and turn rewind ([rewind], all off). Snapshots the documented battle unit
+// manager in memory; does not reload a save file over the running game.
+void rewind_install(uint64_t base);
+void rewind_remove();
+void rewind_frame();
+void rewind_on_change_undo(bool on, void*);
+void rewind_on_change_turn(bool on, void*);
+
 // fefw_experiment.cpp: optional [experiment] features (randomizer, challenge rules, battle log, hit rate, console). All off by default.
 void experiment_install();
 void experiment_frame();
