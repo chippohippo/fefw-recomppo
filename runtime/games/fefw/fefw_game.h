@@ -193,6 +193,14 @@ void experiment_install();
 void experiment_frame();
 void experiment_bind_overlay(gfx::Overlay* overlay);
 
+// fefw_combat.cpp: wraps the confirmed combat death-cry callback so ironman and the battle log can record deaths.
+namespace experiment {
+struct DeathNote;
+}
+void combat_feed_set_handler(void (*fn)(const experiment::DeathNote&));
+void combat_feed_set_enabled(bool on);
+void combat_feed_frame();
+
 // fefw_prompts.cpp: the button glyphs of the game's text follow the controller in use ([prompts] style; notes/prompts.md)
 void prompts_install(play::GameHost* host);
 void prompts_remove();

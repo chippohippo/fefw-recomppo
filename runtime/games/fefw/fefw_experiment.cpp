@@ -3,6 +3,7 @@
 // Data edits go through the runtime file-edit path, the same one graphics detail uses, and they keep the file size. The HUD is an overlay
 // callback (overlay.h set_hud) so it can draw while the F1 menu is closed. Nothing here hooks a guest function: the battle log takes lines
 // from the console and from experiment-events.txt, and ironman watches the save files on disk.
+// [experiment] combat_feed wraps the confirmed death-cry callback (fefw_combat.cpp) so deaths fill the log and the ironman ledger.
 #include "fefw_game.h"
 
 #include <windows.h>
@@ -23,6 +24,7 @@
 
 #include <imgui.h>
 
+#include "experiment/deaths.h"
 #include "experiment/logic.h"
 #include "nxrt/config.h"
 #include "nxrt/log.h"
@@ -45,6 +47,7 @@ std::string g_home = ".";
 std::mutex g_mu;
 exp::Session g_session;
 std::vector<std::pair<std::string, exp::IronmanSlot>> g_slots;
+exp::DeathLedger g_deaths;
 std::string g_status = "ironman is off";
 bool g_console_open = false;
 std::string g_line;
@@ -121,6 +124,7 @@ exp::Options read_options() {
     o.hit_model = exp::parse_hit_model(config_get_str("experiment", "hit_model", "2rn"));
     o.console = config_get_bool("experiment", "console", false);
     o.cheats = config_get_bool("experiment", "cheats", false);
+    o.combat_feed = config_get_bool("experiment", "combat_feed", false);
     return o;
 }
 
@@ -248,9 +252,38 @@ void push_history(const std::string& line) {
     if (g_history.size() > 24) g_history.erase(g_history.begin(), g_history.end() - 24);
 }
 
+void on_combat_death(const exp::DeathNote& death) {
+    bool fresh = false;
+    exp::DeathLedger snap;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        fresh = g_deaths.note(death);
+        if (fresh && (g_opt.battle_log || g_opt.live_stats || g_opt.chapter_log)) g_session.add(exp::death_event(death));
+        if (fresh && g_opt.ironman) {
+            g_status = "ironman: " + std::to_string(g_slots.size()) + " save file(s)\n" + g_deaths.hud();
+        }
+        if (fresh) snap = g_deaths;
+    }
+    if (!fresh) return;
+    NXLOG_I(kTag, "combat death: %s", exp::death_label(death).c_str());
+    if (g_opt.combat_feed) {
+        std::string err;
+        if (!exp::deaths_save(snap, join_home("experiment-ironman"), &err)) NXLOG_W(kTag, "death ledger: %s", err.c_str());
+    }
+}
+
 void run_command(const std::string& line) {
     const bool ends = line.size() >= 3 && (line[0] == 'e' || line[0] == 'E') && (line[1] == 'n' || line[1] == 'N') && (line[2] == 'd' || line[2] == 'D') &&
                       (line.size() == 3 || line[3] == ' ');
+    std::string lowered = line;
+    for (char& c : lowered)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    if (lowered == "deaths" || lowered.rfind("deaths ", 0) == 0) {
+        std::lock_guard<std::mutex> lock(g_mu);
+        push_history("> " + line);
+        push_history(g_deaths.hud());
+        return;
+    }
     exp::CommandResult cmd;
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -387,6 +420,7 @@ void poll_saves() {
         if (g_opt.ironman) {
             g_status = "ironman: " + std::to_string(g_slots.size()) + " save file(s)";
             if (!poll.lines.empty()) g_status += "\n" + poll.lines;
+            if (g_opt.combat_feed) g_status += "\n" + g_deaths.hud();
         }
         if (poll.adopted && g_opt.chapter_on_save) remember_chapter(g_session.end_chapter("save", g_opt.hit_model));
     }
@@ -404,12 +438,24 @@ void experiment_install() {
     g_installed = true;
     g_home = home_dir();
     g_opt = read_options();
-    if (!g_opt.any_data() && !g_opt.any_hud() && !g_opt.chapter_log && !g_opt.chapter_on_save && !g_opt.cheats) return;
+    if (!g_opt.any_data() && !g_opt.any_hud() && !g_opt.chapter_log && !g_opt.chapter_on_save && !g_opt.cheats && !g_opt.combat_feed) return;
     if (g_opt.randomizer != exp::Randomizer::Off || g_opt.roster_cap > 0) g_seed = resolve_seed();
-    NXLOG_I(kTag, "randomizer %s, seed %llu, ironman %s, no shop %s, deploy cap %d, roster cap %d, battle log %s, stats %s, hit %s, console %s",
-            randomizer_name(g_opt.randomizer), static_cast<unsigned long long>(g_seed), g_opt.ironman ? "on" : "off", g_opt.no_shop ? "on" : "off",
+    NXLOG_I(kTag, "randomizer %s, seed %llu, ironman %s, combat feed %s, no shop %s, deploy cap %d, roster cap %d, battle log %s, stats %s, hit %s, console %s",
+            randomizer_name(g_opt.randomizer), static_cast<unsigned long long>(g_seed), g_opt.ironman ? "on" : "off",
+            g_opt.combat_feed ? "on" : "off", g_opt.no_shop ? "on" : "off",
             g_opt.deploy_cap, g_opt.roster_cap, g_opt.battle_log ? "on" : "off", g_opt.live_stats ? "on" : "off", g_opt.hit_rate ? "on" : "off",
             g_opt.console ? "on" : "off");
+    if (g_opt.combat_feed) {
+        std::string err;
+        if (!exp::deaths_load(&g_deaths, join_home("experiment-ironman"), &err)) {
+            g_deaths.clear();
+            NXLOG_W(kTag, "death ledger: %s", err.empty() ? "unreadable" : err.c_str());
+        } else {
+            NXLOG_I(kTag, "combat feed: %zu death(s) remembered", g_deaths.all().size());
+        }
+        combat_feed_set_handler(&on_combat_death);
+        combat_feed_set_enabled(true);
+    }
     if (g_opt.ironman) {
         std::string err;
         if (!exp::ironman_load(&g_slots, join_home("experiment-ironman"), &err)) {
@@ -418,6 +464,7 @@ void experiment_install() {
         } else {
             NXLOG_I(kTag, "ironman: %zu saved file(s) remembered", g_slots.size());
         }
+        if (g_opt.combat_feed) g_status = "ironman: watching saves\n" + g_deaths.hud();
     }
     if (g_opt.randomizer == exp::Randomizer::Growths || g_opt.randomizer == exp::Randomizer::All)
         write_text(join_home("experiment-growths.txt"), "", false);
@@ -429,6 +476,7 @@ void experiment_install() {
 
 void experiment_frame() {
     if (!g_installed) return;
+    if (g_opt.combat_feed) combat_feed_frame();
     if (!g_opt.ironman && !g_opt.chapter_on_save && !g_opt.battle_log) return;
     using clock = std::chrono::steady_clock;
     static clock::time_point next{};

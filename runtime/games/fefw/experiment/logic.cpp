@@ -946,6 +946,7 @@ CommandResult session_command(Session& session, const Options& opt, uint64_t see
                   "clear                clear the on-screen log\n"
                   "seed                 the randomizer seed\n"
                   "ironman              save-lock status\n"
+                  "deaths               units recorded by the combat death feed\n"
                   "peek <addr> [u8|u16|u32|u64]\n"
                   "poke <addr> <u8|u16|u32|u64> <value>   needs [experiment] cheats";
         return r;

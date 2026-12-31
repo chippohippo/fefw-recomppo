@@ -134,13 +134,15 @@ void register_fefw_features() {
     add_value("exp_randomizer", "Seeded randomizer", "Re-deal growths. fefw.ini can set classes, items or all.", "experiment",
               "randomizer", "off", "growths", Apply::Restart);
     add_bool("exp_ironman", "Ironman", "Restore a save whose body was already seen.", "experiment", "ironman", Apply::Restart);
+    add_bool("exp_combat_feed", "Combat death feed", "Record unit deaths from combat into ironman and the battle log.", "experiment",
+             "combat_feed", Apply::Restart);
     add_bool("exp_no_shop", "No shop", "Set ordinary shop buy prices so high they cannot be paid.", "experiment", "no_shop",
              Apply::Restart);
     add_value("exp_deploy_cap", "Deploy cap", "Clamp a Gmap deploy count. The menu writes 8.", "experiment", "deploy_cap", "0", "8",
               Apply::Restart);
     add_value("exp_roster_cap", "Limited recruits", "A seeded subset of scout rows stay recruitable. The menu writes 8.", "experiment",
               "roster_cap", "0", "8", Apply::Restart);
-    add_bool("exp_battle_log", "Battle log", "Corner log fed by experiment-events.txt or the console.", "experiment", "battle_log",
+    add_bool("exp_battle_log", "Battle log", "Corner log fed by combat deaths, experiment-events.txt or the console.", "experiment", "battle_log",
              Apply::Restart);
     add_bool("exp_live_stats", "Live stats", "Chapter and campaign totals from the battle log.", "experiment", "live_stats",
              Apply::Restart);

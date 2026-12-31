@@ -6,6 +6,7 @@
 NXTEST_GROUP(fefw_experiment)
 #endif
 
+#include "experiment/deaths.h"
 #include "experiment/logic.h"
 
 #include <cstdint>
@@ -20,6 +21,11 @@ NXTEST_GROUP(fefw_experiment)
 
 using nxrt::games::fefw::experiment::BattleEvent;
 using nxrt::games::fefw::experiment::BattleKind;
+using nxrt::games::fefw::experiment::DeathLedger;
+using nxrt::games::fefw::experiment::DeathNote;
+using nxrt::games::fefw::experiment::death_event;
+using nxrt::games::fefw::experiment::deaths_load;
+using nxrt::games::fefw::experiment::deaths_save;
 using nxrt::games::fefw::experiment::CommandKind;
 using nxrt::games::fefw::experiment::HitModel;
 using nxrt::games::fefw::experiment::IronmanAct;
@@ -468,6 +474,37 @@ static int run_experiment_selftest() {
     EXPECT(session.campaign().kills == 0 && session.campaign().damage_dealt == 12);
     cmd = session_command(session, opt, 42, "", "end Dawn");
     EXPECT(cmd.reply.find("Dawn") != std::string::npos);
+
+    DeathLedger ledger;
+    DeathNote first;
+    first.name = "PID_Dietrich";
+    first.unit = 0;
+    first.force = 0;
+    first.closure = 0x1000;
+    EXPECT(ledger.note(first));
+    EXPECT(!ledger.note(first));   // the death-cry callback runs every frame of the wait
+    DeathNote again = first;
+    again.closure = 0x2000;
+    EXPECT(!ledger.note(again));   // the same name is one death
+    DeathNote enemy;
+    enemy.name = "unit 2";
+    enemy.unit = 2;
+    enemy.force = 1;
+    enemy.closure = 0x3000;
+    EXPECT(ledger.note(enemy));
+    EXPECT(ledger.all().size() == 2);
+    EXPECT(ledger.hud().find("PID_Dietrich") != std::string::npos);
+    const BattleEvent kill = death_event(first);
+    EXPECT(kill.kind == BattleKind::Kill && kill.target.find("Dietrich") != std::string::npos);
+    session.add(kill);
+    EXPECT(session.chapter().kills == 1);
+    const fs::path death_dir = fs::temp_directory_path() / "fefw-exp-deaths";
+    fs::remove_all(death_dir);
+    EXPECT(deaths_save(ledger, utf8(death_dir), &err));
+    DeathLedger loaded_deaths;
+    EXPECT(deaths_load(&loaded_deaths, utf8(death_dir), &err));
+    EXPECT(loaded_deaths.all().size() == 2 && loaded_deaths.contains("unit 2"));
+    fs::remove_all(death_dir);
 
     if (g_fails) std::printf("%d experiment checks failed\n", g_fails);
     return g_fails;
