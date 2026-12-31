@@ -156,6 +156,11 @@ play::DisplayLive display_live() {
     return d;
 }
 
+void bind_overlays(gfx::Overlay* overlay) {
+    experiment_bind_overlay(overlay);
+    if (overlay) saveedit_bind(*overlay);
+}
+
 const play::GamePlay& game_play() {
     static const play::GamePlay t = [] {
         play::GamePlay p;
@@ -164,7 +169,7 @@ const play::GamePlay& game_play() {
         p.remove = &remove_all;
         p.frame = &frame_all;
         p.settings_menu = &settings_menu;
-        p.bind_overlay = &experiment_bind_overlay;
+        p.bind_overlay = &bind_overlays;
         p.display_live = &display_live;   // fefw_menu.cpp: the F1 menu in place of the base settings page
         return p;
     }();

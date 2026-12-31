@@ -1874,6 +1874,7 @@ std::string pending_list(Menu& m) {
 
 // ---- the window -------------------------------------------------------------------------------------------------------------------------
 void settings_menu(play::UiHost& host, gfx::Overlay& ov) {
+    if (saveedit_draw(host, ov)) return;   // SAVEEDIT: the save editor has the overlay this frame
     Menu& m = menu();
     if (!m.loaded) {
         m.boot = host.settings();

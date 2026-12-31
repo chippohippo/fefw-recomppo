@@ -197,4 +197,9 @@ void experiment_bind_overlay(gfx::Overlay* overlay);
 void prompts_install(play::GameHost* host);
 void prompts_remove();
 void prompts_frame();      // main thread, once per frame (GamePlay::frame)
+
+// fefw_saveedit.cpp: the in-game save editor ([fefw] save_editor, off until that key is set). SAVEEDIT local toggle.
+void saveedit_bind(gfx::Overlay& overlay);
+// True when this frame belongs to the save editor, so the F1 menu stays out of the way.
+bool saveedit_draw(play::UiHost& host, gfx::Overlay& overlay);
 }  // namespace nxrt::games::fefw
