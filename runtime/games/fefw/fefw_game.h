@@ -188,6 +188,11 @@ void qol_install_maps(uint64_t base);
 void qol_remove();
 void qol_apply_step(float* step, float period);
 
+// fefw_experiment.cpp: optional [experiment] features (randomizer, challenge rules, battle log, hit rate, console). All off by default.
+void experiment_install();
+void experiment_frame();
+void experiment_bind_overlay(gfx::Overlay* overlay);
+
 // fefw_prompts.cpp: the button glyphs of the game's text follow the controller in use ([prompts] style; notes/prompts.md)
 void prompts_install(play::GameHost* host);
 void prompts_remove();

@@ -104,6 +104,9 @@ struct GamePlay {
     // The game's own F1 menu, in place of the base settings page (draw_settings_page) and the Diagnostics window: called every visible frame
     // on the presenting thread inside the overlay's ImGui frame (Overlay::set_menu); it opens its own window. nullptr = the base page.
     void (*settings_menu)(UiHost& host, gfx::Overlay& overlay) = nullptr;
+    // Once the F1 overlay exists (it may be created before or after install). Experimental features use it for a HUD that stays up
+    // while the menu is closed. Null: nothing.
+    void (*bind_overlay)(gfx::Overlay* overlay) = nullptr;
 };
 
 const GamePlay* game_play();         // the registered game's table, or nullptr

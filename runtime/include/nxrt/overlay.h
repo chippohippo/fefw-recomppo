@@ -90,6 +90,14 @@ public:
     };
     void set_counter(const CounterConfig& c);
 
+    // An extra HUD drawn in the same ImGui frame as the menu, including while the menu is hidden (experimental features).
+    // `draw` runs on the presenting thread after NewFrame and must not call set_hud. hotkey_scancode is an SDL scancode (0 = none):
+    // that key is consumed and counted. take_hud_hotkey() returns how many presses arrived since the last call. hud_set_capture(true)
+    // makes the next events feed ImGui and stay away from the game, the way the open menu does. show is ignored while a screenshot is taken.
+    void set_hud(void (*draw)(), bool show, int hotkey_scancode);
+    void hud_set_capture(bool on);
+    int take_hud_hotkey();
+
     // A drawn arrow at a window pixel (test aid, S28: a screenshot of the game's own frame does not contain the OS cursor). Any thread.
     void set_pointer(bool show, float x, float y, bool in_screenshots);
 
