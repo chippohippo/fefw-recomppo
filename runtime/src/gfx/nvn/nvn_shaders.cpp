@@ -1872,6 +1872,11 @@ bool ShaderCache::is_open() const {
 
 const std::string& ShaderCache::dir() const { return dir_; }
 
+std::vector<std::string> ShaderCache::order_hashes() const {
+    std::lock_guard lk(lock_);
+    return pre_list_;
+}
+
 // The folder of the running executable, or "" when it cannot be read.
 static std::string exe_folder() {
     char buf[MAX_PATH];

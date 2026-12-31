@@ -89,10 +89,15 @@ Creating a profile from the menu writes a file that lists every mod installed at
 | `mods` | `profiles` | `<mods>/profiles` | Folder of `<name>.txt` profiles. |
 | `mods` | `data` | `<mods>/data` | Folder whose subdirectories are loose data mods. |
 | `features` | *(the feature's key)* | off | One boolean per `add()`. |
+| `nvn` | `shader_boot_warm` | off | Compile recorded pipelines and `shader_order.txt` modules at startup, with progress in the window title. Next launch. |
+| `nvn` | `shader_compile_progress` | off | On-screen note while background shader compiles are queued. Next launch. |
+| `nvn` | `shader_skip_loading` | off | Skip a draw whose pipeline is still compiling during loading. A skipped loading draw can leave a hole. Next launch. |
 
 ## Tests
 
 `runtime/tests/test_features.cpp` (group `features`) covers registration, the default of off, ini and environment overrides, live callbacks, and profile loading. Run it with `nxrt_tests.exe features`.
+
+`runtime/tests/test_shader_warm.cpp` (group `shader_warm`) covers the order-file parse, pipeline-cache header match, GPU sidecar, and the default-off shader warm keys. Run it with `nxrt_tests.exe shader_warm`.
 
 The menu itself needs a Windows build and a game window: press F9, tick a feature, and confirm the key landed in `fefw.ini`. A `Live` feature's callback runs without a restart. A profile change shows up in the next launch's log as `mod profile '...'` and one `RomFS from` or `data from` line per mount.
 

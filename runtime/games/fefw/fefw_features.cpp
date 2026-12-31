@@ -160,6 +160,16 @@ void register_fefw_features() {
              "fefw", "save_editor_also_route", Apply::Restart);
     add_value("save_quick_slots", "Save quick slots", "Quick snapshot slots in the save editor. The menu writes 2.", "fefw",
               "save_quick_slots", "0", "2", Apply::Restart);
+
+    add_bool("shader_boot_warm", "Compile recorded pipelines at startup",
+             "On a cold pipeline cache, including a new GPU, build pipelines from pipeline_keys.bin and shader_order.txt before the first frame, with progress in the window title.",
+             "nvn", "shader_boot_warm", Apply::Restart);
+    add_bool("shader_compile_progress", "Show shader compile progress",
+             "A note at the bottom of the screen while background shader compiles are queued.", "nvn", "shader_compile_progress",
+             Apply::Restart);
+    add_bool("shader_skip_loading", "Skip draws until pipelines are ready",
+             "During loading, skip a draw whose pipeline is still compiling instead of waiting on the render thread. A skipped loading draw can leave a hole.",
+             "nvn", "shader_skip_loading", Apply::Restart);
 }
 
 }  // namespace nxrt::games::fefw

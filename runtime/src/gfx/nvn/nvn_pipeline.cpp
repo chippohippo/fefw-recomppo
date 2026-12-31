@@ -2,6 +2,7 @@
 // Pipeline layouts, shader modules and pipelines (see nvn_pipeline.h). Pipeline creation is synchronous on the render thread; a
 // VkPipelineCache persists between runs ([nvn] pipeline_cache, default "pipeline_cache.bin").
 #include "nvn_pipeline.h"
+#include "nvn_shader_warm.h"
 
 #include <algorithm>
 #include <atomic>
@@ -213,6 +214,7 @@ void save_cache() {
         std::filesystem::remove(g_cache_path, ec);
         std::filesystem::rename(tmp, g_cache_path, ec);
     }
+    shader_warm_note_cache_saved();
 }
 
 }  // namespace
@@ -1220,7 +1222,8 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     // driver update, makes each of those builds tens to hundreds of ms on the render thread)
     static const bool prewarm_wait = nxrt::config_get_bool("nvn", "prewarm_wait", false);
     bool busy = false;
-    if (prewarm_take(key, &pipe, [&] { return gpl_ready(key, layout); }, &later, (!prewarm_wait && gpl_frames_flowing()) ? &busy : nullptr)) {
+    if (prewarm_take(key, &pipe, [&] { return gpl_ready(key, layout); }, &later,
+                     (!prewarm_wait && (gpl_frames_flowing() || shader_warm_skip_loading())) ? &busy : nullptr)) {
         ++g_pipeline_count;
         g_gfx_keys.add(1);
         store_entry(pipe, nullptr);

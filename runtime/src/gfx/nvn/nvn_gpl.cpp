@@ -54,6 +54,7 @@
 #include "nxrt/overlay.h"
 #include "nvn_gpu_internal.h"
 #include "nvn_pipeline.h"
+#include "nvn_shader_warm.h"
 #include "nvn_vendor_policy.h"
 
 namespace nxrt::nvn::be::gpu {
@@ -924,7 +925,7 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
     if (const std::vector<SpvIntSlot> ints = key_int_slots(key); !ints.empty()) g_pred_signed.store(ints[0].is_signed, std::memory_order_relaxed);
     State& s = S();
     static const bool async = config_get_bool("nvn", "gpl_async", true);
-    if (async && pending && frames_flowing()) {
+    if (async && pending && (frames_flowing() || shader_warm_skip_loading())) {
         const std::string pk = pre_key(sm, layout, r), fk = fs_key(sm, layout);
         std::lock_guard<std::mutex> lk(s.mu);
         if (!s.stop && !(part_done_locked(s, pk) && part_done_locked(s, fk))) {
