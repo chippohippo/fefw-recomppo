@@ -324,6 +324,8 @@ public:
     size_t missing() const;  // hashes asked for that have no usable .spv (or do not reflect)
     bool is_open() const;
     const std::string& dir() const;
+    // Hashes from [nvn] shader_order, in file order. Empty when the cache is closed or the order file is missing.
+    std::vector<std::string> order_hashes() const;
 
 private:
     // No lock held while it runs: takes the preloaded words (waiting for a worker that is reading this very file) or reads the .spv

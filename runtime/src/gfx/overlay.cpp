@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Dear ImGui overlay (declarations in include/nxrt/overlay.h). ImGui and its Vulkan backend are pinned in cmake/gfx_deps.cmake.
 #include "nxrt/overlay.h"
+#include "nvn/nvn_shader_warm.h"
 #include "nxrt/pcux.h"
 
 #include <windows.h>
@@ -1367,7 +1368,9 @@ void Overlay::Impl::draw_counter(const FrameInfo& f, double now_s) {
 bool Overlay::Impl::note_visible(double now_s) {
     if (!note_read) {
         note_read = true;
-        note_enabled = nxrt::config_get_bool("nvn", "compile_note", false);
+        note_enabled = nxrt::nvn::be::gpu::shader_warm_note_enabled();
+    } else {
+        note_enabled = nxrt::nvn::be::gpu::shader_warm_note_enabled();
     }
     const int pending = shader_backlog();
     if (!note_enabled) return false;

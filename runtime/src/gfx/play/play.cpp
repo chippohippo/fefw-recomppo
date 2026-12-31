@@ -51,6 +51,7 @@
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
 #include "nxrt/nvn_backend.h"
+#include "nvn/nvn_shader_warm.h"
 #include "nxrt/overlay.h"
 #include "nxrt/platform.h"
 #include "nxrt/runtime.h"
@@ -1759,6 +1760,7 @@ bool start(const StartOptions& opt) {
     services::modapi::load_dll_mods(st.base, gp ? gp->frame_update : 0);
     // After the game's install and the code mods' nxmod_init, so features they registered get one startup callback.
     features::apply_startup();
+    if (nxrt::nvn::backend_installed()) nxrt::nvn::be::gpu::shader_warm_boot();
     apply_frame_cap(st.settings);      // the game's hooks may have set a frame cap floor (frame_limiter.h)
     st.started = true;
     NXLOG_I(kTag, "play mode started (%s, overlay %s, base 0x%llx, game %s, frame hook %u)", st.window ? "window" : "no window", st.overlay ? "on" : "off",
