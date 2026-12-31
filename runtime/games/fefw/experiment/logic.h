@@ -28,7 +28,8 @@ struct Options {
     bool hit_rate = false;
     HitModel hit_model = HitModel::TwoRn;
     bool console = false;
-    bool cheats = false;    // arms peek and poke; the console itself does not
+    bool cheats = false;       // arms peek and poke; the console itself does not
+    bool combat_feed = false;  // wrap the death-cry callback and record deaths
     bool any_data() const;
     bool any_hud() const;   // panels or the console; the chapter log alone does not open a frame
 };
