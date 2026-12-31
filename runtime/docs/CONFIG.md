@@ -623,8 +623,8 @@ Optional, and off unless the key says otherwise. Both apply while the game runs.
 | `tactics` | `single_enemy` | `false` | `NXRT_TACTICS_SINGLE_ENEMY` | `games/fefw/fefw_tactics.cpp` | Danger zone shows only one enemy: the one under the map cursor, or the focused enemy. |
 | `tactics` | `attack_min` | `1` | `NXRT_TACTICS_ATTACK_MIN` | `games/fefw/fefw_tactics.cpp` | Minimum attack range in tiles, 0 to 10. |
 | `tactics` | `attack_max` | `2` | `NXRT_TACTICS_ATTACK_MAX` | `games/fefw/fefw_tactics.cpp` | Maximum attack range in tiles, 0 to 10. Raise this for a map whose enemies carry long-range weapons. |
-| `tactics` | `danger_key` | `F3` | `NXRT_TACTICS_DANGER_KEY` | `games/fefw/fefw_tactics.cpp` | Toggle the danger zone. SDL scancode name, or `none`. F3 is otherwise unbound. |
-| `tactics` | `focus_key` | `Grave` | `NXRT_TACTICS_FOCUS_KEY` | `games/fefw/fefw_tactics.cpp` | Cycle the focused enemy while single-enemy range is on. |
+| `tactics` | `danger_key` | `Pause` | `NXRT_TACTICS_DANGER_KEY` | `games/fefw/fefw_tactics.cpp` | Toggle the danger zone. SDL scancode name, or `none`. Pause is not in the #9 key map, not a factory game binding, and not Insert or Home. F3 stays unbound. |
+| `tactics` | `focus_key` | `Grave` | `NXRT_TACTICS_FOCUS_KEY` | `games/fefw/fefw_tactics.cpp` | Cycle the focused enemy while single-enemy range is on. Grave is not a factory game binding and is not in the #9 key map. The key is ignored while the F1 menu, mod menu, save editor, experiment console or software keyboard is open, because Grave types a character there. |
 | `tactics` | `single_key` | `none` | `NXRT_TACTICS_SINGLE_KEY` | `games/fefw/fefw_tactics.cpp` | Optional key that toggles single-enemy range. |
 
 ### Audio notes

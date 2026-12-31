@@ -25,7 +25,7 @@ buttons the game knows:
 
 The movement keys push the stick all the way. **F1** (settings), **F2** (frame rate counter), **F9** (mod menu) and **Alt+Enter**
 (full screen) are the runtime's own keys. Optional features add more, each configurable: **F4** battle skip, **F5** turbo, **F6** save
-editor, **F7** experiment console, **F8** undo the battle-map cursor. **F3** toggles the danger zone when `[tactics] danger_zone` is on. **F10**, **F11** and **F12** are prompt style,
+editor, **F7** experiment console, **F8** undo the battle-map cursor. **F3** is unbound. **Pause** toggles the danger zone and **Grave** cycles the focused enemy when those `[tactics]` features are on. **F10**, **F11** and **F12** are prompt style,
 fullscreen and screenshot when `[pc] shortcuts` is on. **F1 > Controls** lists the keys as they are now. To leave the game cleanly, use **Quit game** at the
 bottom of the F1 menu (click it twice) or close the window (**Alt+F4**): both save the settings and end the game normally.
 

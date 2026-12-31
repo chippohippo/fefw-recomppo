@@ -152,6 +152,14 @@ int vk_of_scancode(int sc) {
         case SDL_SCANCODE_GRAVE: return VK_OEM_3;
         case SDL_SCANCODE_MINUS: return VK_OEM_MINUS;
         case SDL_SCANCODE_EQUALS: return VK_OEM_PLUS;
+        case SDL_SCANCODE_PAUSE: return VK_PAUSE;
+        case SDL_SCANCODE_SCROLLLOCK: return VK_SCROLL;
+        case SDL_SCANCODE_INSERT: return VK_INSERT;
+        case SDL_SCANCODE_HOME: return VK_HOME;
+        case SDL_SCANCODE_END: return VK_END;
+        case SDL_SCANCODE_DELETE: return VK_DELETE;
+        case SDL_SCANCODE_PAGEUP: return VK_PRIOR;
+        case SDL_SCANCODE_PAGEDOWN: return VK_NEXT;
         default:
             if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return 'A' + (sc - SDL_SCANCODE_A);
             return 0;
@@ -178,7 +186,7 @@ void read_cfg() {
     s.atk_min = static_cast<int>(std::clamp<int64_t>(config_get_int("tactics", "attack_min", tac::kDefaultAtkMin), 0, 10));
     s.atk_max = static_cast<int>(std::clamp<int64_t>(config_get_int("tactics", "attack_max", tac::kDefaultAtkMax), 0, 10));
     if (s.atk_max < s.atk_min) s.atk_max = s.atk_min;
-    s.danger_key = scancode_of("danger_key", "F3");
+    s.danger_key = scancode_of("danger_key", "Pause");
     s.focus_key = scancode_of("focus_key", "Grave");
     s.single_key = scancode_of("single_key", "none");
 }
@@ -576,7 +584,7 @@ void tactics_install(uint64_t base) {
         nxrt::features::Desc d;
         d.id = "tactics_danger_zone";
         d.name = "Danger zone";
-        d.description = "Tint tiles enemies can reach and attack next turn. F3 toggles it.";
+        d.description = "Tint tiles enemies can reach and attack next turn. Pause toggles it.";
         d.section = "tactics";
         d.key = "danger_zone";
         d.on_change = &on_danger_change;
@@ -617,16 +625,23 @@ void tactics_frame() {
     State& s = st();
     if (!s.installed) return;
     ++s.frames;
-    if (key_edge(s.danger_key, &s.danger_was)) {
-        std::string err;
-        if (!nxrt::features::set_enabled("tactics_danger_zone", !s.danger, &err)) {
-            s.danger = !s.danger;
-            config_set("tactics", "danger_zone", s.danger ? "true" : "false");
-            rebind_hud();
+    // Menus, the save editor, the experiment console and the software keyboard own the keyboard while they are up.
+    // Grave types a character there, so the tactics keys wait until that context closes.
+    const bool keys_blocked = s.overlay && (s.overlay->blocks_game() || s.overlay->keyboard_open() || s.overlay->wants_keyboard());
+    if (keys_blocked) {
+        s.danger_was = s.focus_was = s.single_was = false;
+    } else {
+        if (key_edge(s.danger_key, &s.danger_was)) {
+            std::string err;
+            if (!nxrt::features::set_enabled("tactics_danger_zone", !s.danger, &err)) {
+                s.danger = !s.danger;
+                config_set("tactics", "danger_zone", s.danger ? "true" : "false");
+                rebind_hud();
+            }
         }
+        if (key_edge(s.single_key, &s.single_was)) s.single = !s.single;
+        if ((s.danger || s.single) && key_edge(s.focus_key, &s.focus_was)) s.focus_index = next_enemy(s.units, s.focus_index);
     }
-    if (key_edge(s.single_key, &s.single_was)) s.single = !s.single;
-    if ((s.danger || s.single) && key_edge(s.focus_key, &s.focus_was)) s.focus_index = next_enemy(s.units, s.focus_index);
 
     std::vector<PaneName> panes;
     {
