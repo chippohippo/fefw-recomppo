@@ -50,8 +50,8 @@ struct Buf {
     uint64_t addr() const { return reinterpret_cast<uint64_t>(p); }
 };
 
-template <class T>
-void put(std::vector<uint8_t>& v, T x) {
+template <class V, class T>
+void put(V& v, T x) {
     const size_t o = v.size();
     v.resize(o + sizeof(T));
     std::memcpy(v.data() + o, &x, sizeof(T));
