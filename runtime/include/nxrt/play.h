@@ -52,6 +52,8 @@ struct StartOptions {
 };
 bool start(const StartOptions& opt);        // after nxrt::init, the renderer and the NVN back end; installs the hid input source and the hooks
 void stop();                                // saves changed settings, removes the hooks and the input source
+void drop_overlay_for_recover();            // device loss: destroy the overlay's Vulkan objects without waiting
+bool recreate_overlay_after_recover();      // overlay on the rebuilt device and renderer
 
 // Counters for the tests and the log.
 struct Stats {

@@ -446,9 +446,17 @@ std::shared_ptr<Service> make_filesystem(std::shared_ptr<Volume> v, std::string 
     });
 }
 
-std::shared_ptr<Service> make_storage_rom(std::shared_ptr<fs::RomfsImage> img) {
-    return make_iface("nn::fssrv::sf::IStorage", [img](Service& s) {
-        s.add_cmd(0, "Read", [img](Request& req, Response&) -> uint32_t {
+std::shared_ptr<Service> make_storage_rom(std::shared_ptr<fs::RomfsImage> img, bool live_main = false) {
+    return make_iface("nn::fssrv::sf::IStorage", [img, live_main](Service& s) {
+        auto current = [img, live_main]() -> std::shared_ptr<fs::RomfsImage> {
+            if (!live_main) return img;
+            std::lock_guard<std::mutex> lk(st().mu);
+            if (st().rom && st().rom->built()) return st().rom;
+            return img;
+        };
+        s.add_cmd(0, "Read", [current](Request& req, Response&) -> uint32_t {
+            const auto img = current();
+            if (!img) return fs::rc::kTargetNotFound;
             const int64_t off = req.arg<int64_t>(0);
             const int64_t size = req.arg<int64_t>(8);
             if (off < 0 || size < 0) return fs::rc::kOutOfRange;
@@ -461,8 +469,9 @@ std::shared_ptr<Service> make_storage_rom(std::shared_ptr<fs::RomfsImage> img) {
         s.add_cmd(1, "Write", [](Request&, Response&) -> uint32_t { return kUnsupportedWrite; });
         s.add_cmd(2, "Flush", [](Request&, Response&) -> uint32_t { return 0; });
         s.add_cmd(3, "SetSize", [](Request&, Response&) -> uint32_t { return kUnsupportedWrite; });
-        s.add_cmd(4, "GetSize", [img](Request&, Response& rsp) -> uint32_t {
-            rsp.push<int64_t>(static_cast<int64_t>(img->size()));
+        s.add_cmd(4, "GetSize", [current](Request&, Response& rsp) -> uint32_t {
+            const auto img = current();
+            rsp.push<int64_t>(img ? static_cast<int64_t>(img->size()) : 0);
             return 0;
         });
         s.add_cmd(5, "OperateRange", [](Request&, Response& rsp) -> uint32_t {
@@ -844,7 +853,7 @@ std::shared_ptr<Service> make_fsp() {
     auto rom_storage = [](Request&, Response& rsp) -> uint32_t {
         auto img = rom_image();
         if (!img) return fs::rc::kTargetNotFound;
-        rsp.push_object(make_storage_rom(img));
+        rsp.push_object(make_storage_rom(img, true));
         return 0;
     };
     s->add_cmd(200, "OpenDataStorageByCurrentProcess", rom_storage);
@@ -1019,6 +1028,44 @@ void register_fs() {
     add("fsp-srv", [] { return make_fsp(); });
     NXLOG_I("fs", "fsp-srv: RomFS from '%s', save data in '%s', %zu add-on content(s) in '%s'", romfs_dir().c_str(), save_dir().c_str(),
             installed_aoc().size(), aoc_dir().c_str());
+}
+
+bool romfs_reload(std::string* err, bool* layout_changed) {
+    if (layout_changed) *layout_changed = false;
+    features::invalidate_mods();
+    features::apply_startup();
+    std::lock_guard<std::mutex> lk(st().mu);
+    const std::string dir = romfs_dir();
+    std::vector<std::string> overlays;
+    for (const features::Mount& m : features::active_mounts()) overlays.push_back(m.host_dir);
+    fs::RomfsEdits edits;
+    edits.wants = &modapi::file_edit_wanted;
+    edits.edit = &modapi::file_edit_run;
+    auto fresh = std::make_shared<fs::RomfsImage>();
+    std::string why;
+    if (!fresh->build(dir, &why, overlays, modapi::file_edits_close() ? &edits : nullptr, {})) {
+        if (err) *err = why.empty() ? "RomFS rebuild failed" : why;
+        return false;
+    }
+    if (st().rom && st().rom->built()) {
+        const fs::RomfsImage::Stats a = st().rom->stats();
+        const fs::RomfsImage::Stats b = fresh->stats();
+        const bool same = st().rom->size() == fresh->size() && a.files == b.files;
+        if (!same) {
+            if (layout_changed) *layout_changed = true;
+            NXLOG_I("mods", "RomFS layout changed (%u -> %u files); the running mount keeps the old image until restart", a.files,
+                    b.files);
+            return true;
+        }
+        st().rom = fresh;
+        st().rom_failed = false;
+        NXLOG_I("mods", "RomFS image swapped after live reload (%u files)", b.files);
+        return true;
+    }
+    st().rom = fresh;
+    st().rom_failed = false;
+    NXLOG_I("mods", "RomFS image built for live reload");
+    return true;
 }
 
 void fs_reset() {

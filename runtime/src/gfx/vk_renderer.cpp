@@ -23,6 +23,7 @@
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/ftrace.h"
+#include "nxrt/device_recover.h"
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
 #include "nxrt/lowlat.h"
@@ -140,12 +141,15 @@ const char* window_mode_name() {
     }
 }
 
+std::atomic<gfx::Renderer*> g_lost_rend{nullptr};
+
 // VK_ERROR_DEVICE_LOST: nothing on the device works any more (every wait on it would hang or fail). Logged once, a report goes to the
-// crash report file, and the process ends instead of sitting frozen on a black window.
-[[noreturn]] void device_lost(const char* where, VkResult r, uint64_t frames) {
+// crash report file. With [diag] device_recover off the process ends instead of sitting frozen on a black window. With it on, the
+// device is rebuilt and this returns true so the caller can skip the lost frame.
+bool device_lost(const char* where, VkResult r, uint64_t frames) {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) {
-        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));   // another thread is writing the report and ending the process
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));   // another thread is writing the report
     }
     std::string ctx;
     if (*app_build()) ctx += std::string("  build: ") + app_build() + "\n";
@@ -173,10 +177,11 @@ const char* window_mode_name() {
     }
     log_flush();
     std::fflush(nullptr);
-#ifdef _WIN32
-    TerminateProcess(GetCurrentProcess(), 5);   // no DLL detach: driver threads on a lost device can hang it
-#endif
-    std::_Exit(5);
+    gfx::Device* dev = const_cast<gfx::Device*>(g_lost_dev.load());
+    gfx::Renderer* rend = g_lost_rend.load();
+    const bool recovered = nxrt::device_recover::handle_lost(dev, rend, where, static_cast<int>(r), frames, text);
+    if (recovered) once.store(false);
+    return recovered;
 }
 
 struct ImageState {   // a barrier helper description
@@ -535,7 +540,11 @@ struct Renderer::Impl {
         // A device lost here must be reported: a failed rebuild leaves `dirty` set and begin_frame returns before the fence wait, acquire and
         // submit that report it, so the window stayed black for good with no report (a GPU reset during alt-tab, a resize, or after three
         // 1 s fence timeouts).
-        if (const VkResult wr = dev->wait_idle(); wr == VK_ERROR_DEVICE_LOST) device_lost("vkDeviceWaitIdle (swapchain rebuild)", wr, st.frames);
+        if (const VkResult wr = dev->wait_idle(); wr == VK_ERROR_DEVICE_LOST) {
+            device_lost("vkDeviceWaitIdle (swapchain rebuild)", wr, st.frames);
+            dirty = true;
+            return false;
+        }
         if (headless) {
             destroy_targets();
             extent = {want_w, want_h};
@@ -577,7 +586,11 @@ struct Renderer::Impl {
         VkSurfaceKHR surf = dev->surface();
         VkSurfaceCapabilitiesKHR caps;
         if (const VkResult cr = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surf, &caps); cr != VK_SUCCESS) {
-            if (cr == VK_ERROR_DEVICE_LOST) device_lost("vkGetPhysicalDeviceSurfaceCapabilitiesKHR (swapchain rebuild)", cr, st.frames);
+            if (cr == VK_ERROR_DEVICE_LOST) {
+                device_lost("vkGetPhysicalDeviceSurfaceCapabilitiesKHR (swapchain rebuild)", cr, st.frames);
+                dirty = true;
+                return false;
+            }
             return false;
         }
         uint32_t n = 0;
@@ -673,7 +686,10 @@ struct Renderer::Impl {
         swapchain = VK_NULL_HANDLE;
         if (r != VK_SUCCESS) {
             NXLOG_E(kTag, "vkCreateSwapchainKHR failed (%d)", static_cast<int>(r));
-            if (r == VK_ERROR_DEVICE_LOST) device_lost("vkCreateSwapchainKHR (swapchain rebuild)", r, st.frames);
+            if (r == VK_ERROR_DEVICE_LOST) {
+                device_lost("vkCreateSwapchainKHR (swapchain rebuild)", r, st.frames);
+                dirty = true;
+            }
             return false;
         }
         swapchain = fresh;
@@ -787,7 +803,7 @@ struct Renderer::Impl {
     }
 
     void destroy_all() {
-        dev->wait_idle();
+        if (!dev->lost()) dev->wait_idle();
         probe_stop_join();
         for (auto& s : slots) {
             if (s.queries) { vkDestroyQueryPool(vk(), s.queries, nullptr); vk_gauge_query_pools().sub(1); }
@@ -820,6 +836,7 @@ std::unique_ptr<Renderer> Renderer::create(Device& dev, const RendererDesc& desc
     Impl& s = *r->impl_;
     s.dev = &dev;
     g_lost_dev.store(&dev);
+    g_lost_rend.store(r.get());
     s.desc = desc_in;
     s.desc.frames_in_flight = static_cast<uint32_t>(std::clamp<int64_t>(config_get_int("gfx", "frames_in_flight", desc_in.frames_in_flight), 1, 3));
     PresentMode pm = desc_in.present_mode;
@@ -853,6 +870,8 @@ Renderer::~Renderer() {
     if (impl_) {
         const Device* mine = impl_->dev;
         g_lost_dev.compare_exchange_strong(mine, nullptr);
+        gfx::Renderer* mine_r = this;
+        g_lost_rend.compare_exchange_strong(mine_r, nullptr);
         impl_->destroy_all();
         delete impl_;
     }
@@ -898,7 +917,11 @@ bool Renderer::begin_frame(FrameInfo* out) {
             s.stalled("the previous frame on this slot (GPU)");
             return false;
         }
-        if (fr == VK_ERROR_DEVICE_LOST) device_lost("vkWaitForFences (frame slot)", fr, s.st.frames);
+        if (fr == VK_ERROR_DEVICE_LOST) {
+            device_lost("vkWaitForFences (frame slot)", fr, s.st.frames);
+            s.st.skipped++;
+            return false;
+        }
         if (fr != VK_SUCCESS) NXLOG_E(kTag, "vkWaitForFences failed (%d)", static_cast<int>(fr));
         else g_last_frame_done_ns.store(steady_ns(), std::memory_order_relaxed);
     }
@@ -914,7 +937,11 @@ bool Renderer::begin_frame(FrameInfo* out) {
             s.stalled("a swapchain image");
             return false;
         }
-        if (r == VK_ERROR_DEVICE_LOST) device_lost("vkAcquireNextImageKHR", r, s.st.frames);
+        if (r == VK_ERROR_DEVICE_LOST) {
+            device_lost("vkAcquireNextImageKHR", r, s.st.frames);
+            s.st.skipped++;
+            return false;
+        }
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
             s.dirty = true;
             s.st.out_of_date++;
@@ -1049,7 +1076,10 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         if (r != VK_SUCCESS) {
             diag_vk_note(static_cast<int>(r), "vkQueueSubmit2 (present)", __FILE__, __LINE__);
             NXLOG_E(kTag, "vkQueueSubmit2 failed (%d)", static_cast<int>(r));
-            if (r == VK_ERROR_DEVICE_LOST) device_lost("vkQueueSubmit2 (present)", r, s.st.frames);
+            if (r == VK_ERROR_DEVICE_LOST) {
+                device_lost("vkQueueSubmit2 (present)", r, s.st.frames);
+                return;
+            }
             // The fence was reset in begin_frame and the present below waits for render_done: an empty submission stands in (it waits
             // for the acquire and signals both), so neither the next begin_frame nor the present hangs on something never signalled.
             VkSubmitInfo2 stand = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
@@ -1061,7 +1091,10 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
             }
             const VkResult r2 = vkQueueSubmit2(s.dev->queue(), 1, &stand, slot.fence);
             if (r2 != VK_SUCCESS) diag_vk_note(static_cast<int>(r2), "vkQueueSubmit2 (present stand-in)", __FILE__, __LINE__);
-            if (r2 == VK_ERROR_DEVICE_LOST) device_lost("vkQueueSubmit2 (present stand-in)", r2, s.st.frames);
+            if (r2 == VK_ERROR_DEVICE_LOST) {
+                device_lost("vkQueueSubmit2 (present stand-in)", r2, s.st.frames);
+                return;
+            }
             if (r2 != VK_SUCCESS) {
                 NXLOG_E(kTag, "the stand-in submission failed too (%d): the frame is not presented, the slot's sync objects are made again",
                         static_cast<int>(r2));
@@ -1107,6 +1140,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 s.st.presents_failed++;
                 if (r == VK_ERROR_DEVICE_LOST) {
                     device_lost("vkQueuePresentKHR", r, s.st.frames);
+                    return;
                 } else if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
                     s.dirty = true;
                     s.st.out_of_date++;
@@ -1247,5 +1281,39 @@ bool Renderer::capture_pending() const { return impl_->cap_pending.load(std::mem
 
 RendererStats Renderer::stats() const { return impl_->st; }
 void Renderer::wait_idle() { impl_->dev->wait_idle(); }
+
+void Renderer::drop_lost() {
+    if (!impl_) return;
+    impl_->dev->mark_lost();
+    impl_->destroy_all();
+    impl_->latency.reset();
+}
+
+bool Renderer::rebuild_after_loss(std::string* error) {
+    if (!impl_ || !impl_->dev) {
+        if (error) *error = "no renderer to rebuild";
+        return false;
+    }
+    Impl& s = *impl_;
+    s.latency = std::make_unique<extras::LowLatency>(*s.dev);
+    extras::lowlat_set(s.latency.get());
+    if (!s.create_slots()) {
+        if (error) *error = "could not create the frame slots";
+        return false;
+    }
+    int pw = static_cast<int>(s.headless_w), ph = static_cast<int>(s.headless_h);
+    if (!s.headless) platform::pixel_size(&pw, &ph);
+    s.dirty = true;
+    if (!s.headless && (pw == 0 || ph == 0)) return true;
+    if (!s.recreate(static_cast<uint32_t>(pw), static_cast<uint32_t>(ph))) {
+        if (error) *error = "could not create the swapchain";
+        return false;
+    }
+    s.last_px_w = pw;
+    s.last_px_h = ph;
+    g_lost_dev.store(s.dev);
+    g_lost_rend.store(this);
+    return true;
+}
 
 }  // namespace nxrt::gfx

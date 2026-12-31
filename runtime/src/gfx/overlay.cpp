@@ -742,7 +742,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
 
 Overlay::~Overlay() {
     if (!impl_) return;
-    if (impl_->ctx.device) impl_->ctx.device->wait_idle();
+    if (impl_->ctx.device && !impl_->ctx.device->lost()) impl_->ctx.device->wait_idle();
     impl_->composite.shutdown();
     if (impl_->backend_ready) ImGui_ImplVulkan_Shutdown();
     if (impl_->imgui) ImGui::DestroyContext(impl_->imgui);

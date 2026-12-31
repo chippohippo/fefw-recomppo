@@ -4,6 +4,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/features.h"
+#include "nxrt/mod_reload.h"
 
 #include <imgui.h>
 
@@ -34,6 +35,10 @@ bool same_text(const std::string& a, const std::string& b) { return same_text(a,
 void note_from(bool ok, const std::string& err, const char* ok_text) {
     if (!ok) g_note = err.empty() ? "Could not save that." : err;
     else g_note = ok_text;
+}
+
+bool drag_on() {
+    return nxrt::features::enabled("mods_drag_reorder") || nxrt::config_get_bool("mods", "drag_reorder", false);
 }
 
 }  // namespace
@@ -79,8 +84,14 @@ bool draw_feature_menu() {
     }
 
     ImGui::SeparatorText("Mod profile");
-    ImGui::TextWrapped("All installed mods is the normal load. A named profile loads only the RomFS mods and data folders you tick. "
-                       "That change applies the next time the game starts.");
+    const bool live = nxrt::mod_reload::enabled();
+    if (live)
+        ImGui::TextWrapped("All installed mods is the normal load. A named profile loads only the RomFS mods and data folders you tick. "
+                           "Live mod reload is on: a change that keeps every file's path and size applies now. A layout change, a file "
+                           "already loaded into memory, a GPU texture, a code-mod DLL and an ExeFS patch still need a restart.");
+    else
+        ImGui::TextWrapped("All installed mods is the normal load. A named profile loads only the RomFS mods and data folders you tick. "
+                           "That change applies the next time the game starts.");
     const std::string active = nxrt::features::active_profile();
     const bool every = nxrt::features::loads_every_mod();
     const bool none = same_text(active, "none");
@@ -92,7 +103,9 @@ bool draw_feature_menu() {
             ImGui::PushID(id);
             if (ImGui::Selectable(label, current)) {
                 std::string err;
-                note_from(nxrt::features::set_active_profile(id, &err), err, "Saved. This profile loads the next time the game starts.");
+                note_from(nxrt::features::set_active_profile(id, &err), err,
+                          live ? "Saved. Reload mods to apply a layout-safe change now, or restart."
+                               : "Saved. This profile loads the next time the game starts.");
             }
             ImGui::PopID();
         };
@@ -108,22 +121,67 @@ bool draw_feature_menu() {
         ImGui::TextWrapped("%s", profile_err.c_str());
 
     const bool editable = named && profile_err.empty();
+    const bool drag = drag_on() && editable;
+    if (drag) ImGui::TextDisabled("Drag a row to change load order. Later rows win when two mods replace the same file.");
     ImGui::BeginDisabled(!editable);
-    for (const nxrt::features::Choice& choice : nxrt::features::mod_choices()) {
+    const std::vector<nxrt::features::Choice> choices = nxrt::features::mod_choices();
+    for (size_t i = 0; i < choices.size(); ++i) {
+        const nxrt::features::Choice& choice = choices[i];
+        ImGui::PushID(static_cast<int>(i));
         ImGui::PushID(choice.data ? "data" : "romfs");
         ImGui::PushID(choice.id.c_str());
         bool on = choice.selected;
         const std::string label = (choice.data ? "data  " : "romfs  ") + choice.label;
         if (ImGui::Checkbox(label.c_str(), &on) && editable) {
             std::string err;
-            note_from(nxrt::features::set_profile_entry(active.c_str(), choice.data, choice.id, on, &err), err,
-                      "Saved. This profile loads the next time the game starts.");
+            const bool saved = nxrt::features::set_profile_entry(active.c_str(), choice.data, choice.id, on, &err);
+            if (saved && live) {
+                const nxrt::mod_reload::Result rr = nxrt::mod_reload::reload_now();
+                g_note = rr.note;
+            } else {
+                note_from(saved, err, "Saved. This profile loads the next time the game starts.");
+            }
         }
+        if (drag) {
+            ImGui::SameLine();
+            ImGui::Selectable("drag", false, 0, ImVec2(40.f * scale, 0.f));
+            if (ImGui::BeginDragDropSource()) {
+                const int from = static_cast<int>(i);
+                ImGui::SetDragDropPayload("MODROW", &from, sizeof from);
+                ImGui::TextUnformatted(choice.label.c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MODROW")) {
+                    const int from = *static_cast<const int*>(payload->Data);
+                    std::vector<nxrt::features::Entry> profile;
+                    std::string err;
+                    if (nxrt::features::read_profile(active.c_str(), profile, &err) && from >= 0 &&
+                        static_cast<size_t>(from) < profile.size() && i < profile.size()) {
+                        if (nxrt::features::move_profile_entry(active.c_str(), static_cast<size_t>(from), i, &err)) {
+                            if (live) g_note = nxrt::mod_reload::reload_now().note;
+                            else g_note = "Order saved. Later rows win. This profile loads the next time the game starts.";
+                        } else {
+                            g_note = err.empty() ? "Could not reorder that row." : err;
+                        }
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+        }
+        ImGui::PopID();
         ImGui::PopID();
         ImGui::PopID();
     }
     ImGui::EndDisabled();
     if (!editable && !named) ImGui::TextDisabled("Pick or create a profile to choose mods.");
+    if (named && !drag_on()) ImGui::TextDisabled("Turn on Drag to reorder mods to change load order by dragging.");
+
+    if (live && named) {
+        if (ImGui::Button("Reload mods now")) g_note = nxrt::mod_reload::reload_now().note;
+        ImGui::TextDisabled("Safe now: RomFS and data files whose path and size stay the same, once the game reads them again. "
+                            "Needs a restart: added or resized files, files already in memory, GPU textures, code-mod DLLs, ExeFS patches.");
+    }
 
     ImGui::Spacing();
     ImGui::SetNextItemWidth(220.f * scale);
