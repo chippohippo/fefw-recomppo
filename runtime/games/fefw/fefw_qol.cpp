@@ -14,8 +14,8 @@
 //   stored at 0x134235c. While the Windows pointer is placing that cursor, that placement wins.
 //   Enemy-phase waits, the pan to the next enemy, the battle-map cell glide and black fades are initial values in Variable.bin
 //   (the same records as the owner's "faster game" / "instant fades" data mods). They stack with a mod that already changed the file.
-//   Cursor undo remembers battle-map cells (cursor +0x08 / +0x0c) and writes the previous cell back. It does not rewind a unit's
-//   move: the unit table is not one of the lifted sites, and copying the save over a running game would not reload it.
+//   Cursor undo remembers battle-map cells (cursor +0x08 / +0x0c) and writes the previous cell back. A confirmed unit move is
+//   undone by [rewind] undo_move (fefw_rewind.cpp), which snapshots the unit manager in memory rather than reloading a save.
 //   The combat forecast and the danger zone have no site in main.sites beyond the forecast's existing mouse controls
 //   ([fefw] forecast_mouse). Nothing here draws on the forecast.
 #include "fefw_game.h"

@@ -63,6 +63,27 @@ void register_fefw_features() {
     add_bool("qol_undo_cursor", "Undo battle-map cursor", "The undo key (default F8) puts the battle-map cursor back one cell.",
              "qol", "undo_cursor", Apply::Live);
 
+    {
+        Desc undo;
+        undo.id = "rewind_undo_move";
+        undo.name = "Undo unit move";
+        undo.description = "The undo-move key (default F3) restores the battle state from before the last confirmed action.";
+        undo.section = "rewind";
+        undo.key = "undo_move";
+        undo.apply = Apply::Live;
+        undo.on_change = &rewind_on_change_undo;
+        nxrt::features::add(undo);
+        Desc turn;
+        turn.id = "rewind_turn";
+        turn.name = "Rewind player turn";
+        turn.description = "The rewind key (default Home) restores the battle state from the start of this player phase.";
+        turn.section = "rewind";
+        turn.key = "rewind_turn";
+        turn.apply = Apply::Live;
+        turn.on_change = &rewind_on_change_turn;
+        nxrt::features::add(turn);
+    }
+
     add_value("gfx_fps_target", "Gameplay frame-rate target", "Gameplay above 120 fps, or uncapped. The menu writes 120.", "fefw",
               "fps_target", "0", "120", Apply::Restart);
     add_bool("gfx_fps_sync", "Measured frame time", "Step gameplay by the measured frame time so speed stays real-time.", "fefw",

@@ -104,9 +104,11 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     uipanes_install(base);
     camlook_install(base, host);
     prompts_install(host);
+    rewind_install(base);
     register_fefw_features();
 }
 void remove_all() {
+    rewind_remove();
     prompts_remove();
     play_remove();
 }
@@ -146,6 +148,7 @@ void frame_all(bool, double, play::GameFrame*) {
     hid::jc2_mouse_defer_clicks(deferred);
     uipanes_frame();
     experiment_frame();
+    rewind_frame();
 }
 
 // The picture's shape for play mode's pointer geometry (window <-> picture, the Joy-Con 2 mouse's pointer hand-over): the output when it
