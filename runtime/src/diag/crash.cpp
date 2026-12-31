@@ -34,7 +34,12 @@
 #include "nxrt/symbols.h"
 #include "stackwalk.h"
 
+#include <dbghelp.h>
+
+#pragma comment(lib, "dbghelp.lib")
+
 namespace nxrt {
+void maybe_minidump(DWORD tid, EXCEPTION_POINTERS* ep);
 namespace {
 
 constexpr DWORD kTrapCode = 0xE0000001u;
@@ -69,6 +74,7 @@ void* g_user = nullptr;
 std::atomic<DWORD> g_handler_tid{0};           // the thread whose report is being written; 0 = none
 std::atomic<bool> g_overflow_reported{false};   // the vectored handler already reported this stack overflow
 std::atomic<uint32_t> g_reports{0};
+std::atomic<bool> g_minidump{false};   // [diag] crash_minidump, copied at crash_install so the handler does not take the config lock
 
 // Stack overflow: the faulting thread has no stack left, so its record and context are copied into these statics and a
 // helper thread builds the report from them.
@@ -253,10 +259,13 @@ std::string build_report(const EXCEPTION_RECORD* rec, const CONTEXT* cx, DWORD t
     out += diag_memory_text("the crash");
 
     // Last guest function: the lifted function whose host code contains the faulting instruction.
-    if (const uint64_t g = guest_function_of(rip))
-        appendf(out, "last guest function entered: f_%llx\n", static_cast<unsigned long long>(g));
-    else
+    if (const GuestFnSite site = guest_function_site(rip); site.guest) {
+        appendf(out, "last guest function entered: f_%llx\n", static_cast<unsigned long long>(site.guest));
+        appendf(out, "recompiled function: f_%llx at host entry 0x%llx +0x%llx\n", static_cast<unsigned long long>(site.guest),
+                static_cast<unsigned long long>(site.host_entry), static_cast<unsigned long long>(site.offset));
+    } else {
         out += "last guest function entered: (unknown: fault address is not inside lifted code)\n";
+    }
 
     // Guest registers.
     if (!gctx) {
@@ -293,7 +302,8 @@ std::string build_report(const EXCEPTION_RECORD* rec, const CONTEXT* cx, DWORD t
     const size_t nframes = detail::capture_stack(cx, frames, kMaxHostFrames);
     out += "host call stack (innermost first):\n";
     if (!nframes) out += "  (none)\n";
-    for (size_t i = 0; i < nframes; ++i) appendf(out, "  %s\n", symbols_describe(frames[i]).c_str());
+    // #0 is the faulting instruction. Later frames are return addresses, so a post-process symbolizer can step back one byte.
+    for (size_t i = 0; i < nframes; ++i) appendf(out, "  #%zu %s\n", i, diag_host_frame(frames[i]).c_str());
 
     // Guest call stack: the lifted functions among the host frames, consecutive repeats dropped.
     out += "guest call stack (innermost first):";
@@ -402,6 +412,7 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     emit(build_report(ep->ExceptionRecord, ep->ContextRecord, GetCurrentThreadId()));
+    maybe_minidump(GetCurrentThreadId(), ep);
     if (g_terminate) TerminateProcess(GetCurrentProcess(), g_exit_code);
     leave_handler();
     return EXCEPTION_CONTINUE_SEARCH;
@@ -409,6 +420,8 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
 
 DWORD WINAPI overflow_thread(LPVOID) {
     emit(build_report(&g_ov_rec, &g_ov_ctx, g_ov_tid));
+    EXCEPTION_POINTERS ep{&g_ov_rec, &g_ov_ctx};
+    maybe_minidump(g_ov_tid, &ep);
     if (g_terminate) TerminateProcess(GetCurrentProcess(), g_exit_code);
     return 0;
 }
@@ -561,10 +574,44 @@ LONG WINAPI crash_vectored(EXCEPTION_POINTERS* ep) {
 
 }  // namespace
 
+std::string minidump_path_for(const std::string& report) {
+    if (report.empty()) return {};
+    std::string dmp = report;
+    if (dmp.size() >= 4 && dmp.compare(dmp.size() - 4, 4, ".txt") == 0) dmp.replace(dmp.size() - 4, 4, ".dmp");
+    else dmp += ".dmp";
+    return dmp;
+}
+
+bool write_minidump(DWORD tid, EXCEPTION_POINTERS* ep, const char* path) {
+    if (!path || !path[0]) return false;
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    MINIDUMP_EXCEPTION_INFORMATION mei{};
+    MINIDUMP_EXCEPTION_INFORMATION* pm = nullptr;
+    if (ep) {
+        mei.ThreadId = tid ? tid : GetCurrentThreadId();
+        mei.ExceptionPointers = ep;
+        mei.ClientPointers = FALSE;
+        pm = &mei;
+    }
+    const BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, pm, nullptr, nullptr);
+    CloseHandle(file);
+    if (!ok) DeleteFileA(path);
+    return ok != FALSE;
+}
+
+void maybe_minidump(DWORD tid, EXCEPTION_POINTERS* ep) {
+    if (!g_minidump.load(std::memory_order_relaxed)) return;
+    const std::string report = g_path_given ? g_path : default_report_path();
+    const std::string dmp = minidump_path_for(report);
+    if (!dmp.empty()) write_minidump(tid, ep, dmp.c_str());
+}
+
 void crash_install(const CrashOptions& opt) {
     std::lock_guard<std::mutex> lk(g_install_mu);
     g_path_given = opt.report_path != nullptr;
     g_path = opt.report_path ? opt.report_path : "";
+    g_minidump.store(config_get_bool("diag", "crash_minidump", false), std::memory_order_relaxed);
     g_terminate = opt.terminate;
     g_exit_code = opt.exit_code;
     g_on_report = opt.on_report;
@@ -611,6 +658,12 @@ std::string crash_build_report(void* exception_pointers) {
 }
 
 std::string crash_report_path() { return g_path_given ? g_path : default_report_path(); }
+
+bool crash_save_minidump(void* exception_pointers, const char* path) {
+    return write_minidump(GetCurrentThreadId(), static_cast<EXCEPTION_POINTERS*>(exception_pointers), path);
+}
+
+bool crash_minidump_enabled() { return g_minidump.load(std::memory_order_relaxed); }
 
 void crash_set_hint(const char* text) {
     std::lock_guard<std::mutex> lk(g_install_mu);

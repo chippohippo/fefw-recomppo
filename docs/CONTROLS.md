@@ -23,8 +23,10 @@ buttons the game knows:
 | 1 2 3 4, or numpad 8 2 4 6 | D-pad up, down, left, right | |
 | V / B | Left / right stick click | |
 
-The movement keys push the stick all the way. **F1** (settings), **F2** (frame rate counter) and **Alt+Enter** (full screen) are
-the runtime's own keys. **F1 > Controls** lists the keys as they are now. To leave the game cleanly, use **Quit game** at the
+The movement keys push the stick all the way. **F1** (settings), **F2** (frame rate counter), **F9** (mod menu) and **Alt+Enter**
+(full screen) are the runtime's own keys. Optional features add more, each configurable: **F4** battle skip, **F5** turbo, **F6** save
+editor, **F7** experiment console, **F8** undo the battle-map cursor. **F3** is unbound. **F10**, **F11** and **F12** are prompt style,
+fullscreen and screenshot when `[pc] shortcuts` is on. **F1 > Controls** lists the keys as they are now. To leave the game cleanly, use **Quit game** at the
 bottom of the F1 menu (click it twice) or close the window (**Alt+F4**): both save the settings and end the game normally.
 
 To change a key, close the game and edit `[bindings.all]` in `controls.ini` in the run folder (the game creates it on its first
@@ -84,3 +86,25 @@ switches behind the PC style are listed in [runtime/docs/CONFIG.md](../runtime/d
 `menu_right_back`, `menu_side_tabs`, `menu_list_button`, `forecast_mouse`, `map_middle_pin`, `mouse_look`).
 
 On battle maps, hold **Y** (keyboard **F**) to move the cursor faster with the stick or keys.
+
+## Optional PC features
+
+F1 > Controls > PC lists switches that stay off until you turn them on. They are saved in `fefw.ini` under `[pc]` (see
+[runtime/docs/CONFIG.md](../runtime/docs/CONFIG.md)).
+
+- **Change keys in this menu** (`rebind`): the keyboard list becomes buttons. Click one, press the new key, mouse button or
+  wheel. Escape cancels. The same input in another context (the map, a menu) is allowed.
+- **Controller connect and disconnect** (`pad_hotplug`): a note when a controller is plugged in or drops out. A loose cable
+  that returns within a second and a half stays quiet. The controller you use is remembered, and its button prompts come
+  back with it. **Pause when the last controller drops** waits until you press a key or connect one.
+- **Keyboard shortcuts** (`shortcuts`): F12 saves a screenshot under `screenshots`, F11 switches fullscreen, F10 cycles the
+  button-prompt style (Switch, Xbox, PlayStation, keyboard, auto), Ctrl+M mutes, Ctrl+Up and Ctrl+Down change the volume.
+- **Slow walk** (`slow_walk`): hold Ctrl and the keyboard moves at less than full tilt.
+- **Numeric keypad mouse** (`mouse_keys`): 8, 2, 4 and 6 move the Windows pointer (so the map cursor and menus follow it
+  when the PC mouse style is on), 5 clicks, 0 right-clicks. Those keys no longer reach the game.
+- **Window**: remember where the windowed game sat (`remember_window`), hold Alt and drag a borderless window
+  (`borderless_drag`), keep the window above others (`always_on_top`), and require a second close within two seconds to
+  quit (`confirm_quit`).
+- **Hide a still pointer** (`cursor_idle_s`) and **on-screen input** (`input_overlay`).
+- **Discord Rich Presence** (`discord`): tells a running Discord whether you are in a menu, on the map or in the field.
+  It needs an application id from the Discord developer portal in `discord_client_id`. Nothing is sent until both are set.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Host-code symbolisation from the MSVC-format linker map (link.exe /MAP) that sits next to the exe.
+// Host-code symbolisation from the MSVC-format linker map (link.exe /MAP) that sits next to the exe or a DLL.
 //   Address         Publics by Value              Rva+Base               Lib:Object
 //   0001:00000010       ?name@@YAXXZ              0000000140001010 f   file.obj
 // Used by the crash handler and the watchdog to name host frames without a PDB.
@@ -26,8 +26,17 @@ std::string symbols_map_path();   // the file the last symbols_load_map read (""
 // Same for any text (tests): `module_base` is the load address the Rva+Base column assumed (preferred base).
 size_t symbols_load_map_text(const std::string& text);
 size_t symbols_count();
+// Loads a linker map for one already-loaded module. `base` is that module's load address (an HMODULE). The Rva+Base column is
+// turned into an offset from `base` the same way as the exe map. Returns how many code symbols were kept. A later call for the
+// same base replaces that module's table. The main exe's table (symbols_load_map / symbols_load_map_text) is separate.
+size_t symbols_load_module_text(uint64_t base, const char* module_name, const std::string& text);
+// Drops every table installed by symbols_load_module_text or symbols_load_process_maps. The main exe's table stays.
+void symbols_clear_module_maps();
+// For every loaded module except the main exe, reads `<module path>.map` when [diag] module_maps is true (the default) and the
+// map's "Timestamp is" line equals that module's header time stamp. Returns how many symbols were loaded. A missing map is skipped.
+size_t symbols_load_process_maps();
 // Resolve a host code address. Never throws, never allocates beyond the returned strings, safe to call from the crash handler
-// only when symbols_load_map has run earlier (the lookup itself allocates strings: the crash handler tolerates that).
+// only when the maps have been loaded earlier (the lookup itself allocates strings: the crash handler tolerates that).
 SymbolInfo symbols_lookup(uint64_t host_addr);
 // "module+0xOFFSET (symbol+0xN)" or "module+0xOFFSET" or "0xADDR".
 std::string symbols_describe(uint64_t host_addr);

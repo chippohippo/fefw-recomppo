@@ -48,6 +48,7 @@
 
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
+#include "nxrt/display_opts.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
@@ -323,7 +324,19 @@ void window_output(int* w, int* h, bool wide) {
 
 bool wide_room() { return rp().room_units >= (kWideRoomMb << 20) / static_cast<int64_t>(kUnit); }
 
-int wide_max_w() { return !rs().raise_failed && wide_room() ? kWideMaxW : kMaxW; }
+int wide_max_w() {
+    // [fefw] ultrawide_max_width: 0 keeps 5120 when the pool has room, else the game's 3840. A set width can go to 8192.
+    static const int configured = [] {
+        int w = 0;
+        const char* warn = nullptr;
+        const std::string raw = config_get_str("fefw", "ultrawide_max_width", "0");
+        if (!display::parse_max_width(raw, &w, &warn)) NXLOG_W(kTag, "[fefw] ultrawide_max_width = %s: %s", raw.c_str(), warn);
+        else if (w > kWideMaxW)
+            NXLOG_I(kTag, "ultrawide max width %d (the built-in cap is %d; a picture this wide needs render-target room)", w, kWideMaxW);
+        return w;
+    }();
+    return display::ultrawide_width_limit(configured, !rs().raise_failed && wide_room());
+}
 
 bool is_seed_size(uint64_t at) {
     int32_t v[2] = {};
@@ -391,6 +404,21 @@ void read_options(Res& r) {
         r.out_h = (r.out_w * 9 / 16) & ~1;
         NXLOG_I(kTag, "[fefw] output %dx%d is narrower than 16:9: %dx%d, letterboxed ([fefw] ultrawide = auto)", r.out_w, h0, r.out_w, r.out_h);
     }
+    if (wide && r.out_w > 0 && r.out_h > 0) {
+        double aspect = 0;
+        const char* warn = nullptr;
+        const std::string raw = config_get_str("fefw", "ultrawide_max_aspect", "0");
+        if (!display::parse_max_aspect(raw, &aspect, &warn))
+            NXLOG_W(kTag, "[fefw] ultrawide_max_aspect = %s: %s", raw.c_str(), warn);
+        else if (aspect > 0) {
+            int cw = r.out_w, ch = r.out_h;
+            if (display::cap_output_size(&cw, &ch, aspect)) {
+                NXLOG_I(kTag, "ultrawide max aspect %.3f: output %dx%d -> %dx%d (the window pillarboxes the rest)", aspect, r.out_w, r.out_h, cw, ch);
+                r.out_w = cw;
+                r.out_h = ch;
+            }
+        }
+    }
     const int w0 = r.out_w, h0 = r.out_h;
     res_fit_output(&r.out_w, &r.out_h, wide);
     if (r.out_w != w0 || r.out_h != h0) {
@@ -402,6 +430,17 @@ void read_options(Res& r) {
             NXLOG_W(kTag, "[fefw] output %dx%d is above the game's 3840x2160 window textures: %dx%d", w0, h0, r.out_w, r.out_h);
     }
     double ratio = config_get_double("fefw", "render_ratio", 0.0);
+    {
+        int percent = 0;
+        const char* warn = nullptr;
+        const std::string raw = config_get_str("fefw", "resolution_scale", "0");
+        if (!display::parse_resolution_percent(raw, &percent, &warn))
+            NXLOG_W(kTag, "[fefw] resolution_scale = %s: %s", raw.c_str(), warn);
+        const double from_key = ratio;
+        ratio = display::resolution_ratio(ratio, percent);
+        if (!(from_key > 0) && percent > 0)
+            NXLOG_I(kTag, "resolution scale %d%% -> render ratio %.3f ([fefw] render_ratio was unset)", percent, ratio);
+    }
     for (const double f : {1.0 / 3.0, 2.0 / 3.0})   // 0.33 / 0.67 mean thirds (1440p -> 1706x960, as the console's config 2)
         if (std::fabs(ratio - f) < 0.006) ratio = f;
     if (ratio > 0) r.ratio = std::clamp(ratio, 0.25, 1.0);

@@ -43,6 +43,9 @@ public:
     void toggle();
     int toggle_scancode() const;             // SDL scancode of the toggle key
     void set_toggle_scancode(int sc);
+    // A second key that never reaches the game (the save editor). scancode 0 clears it. fn runs on the key-down, not on a repeat.
+    // SAVEEDIT: kept on the overlay so a game can open its own window without taking the F1 settings key.
+    void set_extra_key(int scancode, std::function<void()> fn);
     // The on-screen keyboard (the software keyboard applet's question, services_api.h swkbdui): drawn over the game whenever a question is
     // open, menu or not (the menu is not drawn meanwhile). While it is up it takes the keyboard, the mouse and the pad (handle_event returns
     // true for them). Physical keys type into it (needs SDL text input: platform::set_text_input), Enter answers, Escape cancels; the mouse
@@ -89,6 +92,14 @@ public:
         bool in_screenshots = false;     // leave it in screenshots too (by default it is not drawn into them)
     };
     void set_counter(const CounterConfig& c);
+
+    // An extra HUD drawn in the same ImGui frame as the menu, including while the menu is hidden (experimental features).
+    // `draw` runs on the presenting thread after NewFrame and must not call set_hud. hotkey_scancode is an SDL scancode (0 = none):
+    // that key is consumed and counted. take_hud_hotkey() returns how many presses arrived since the last call. hud_set_capture(true)
+    // makes the next events feed ImGui and stay away from the game, the way the open menu does. show is ignored while a screenshot is taken.
+    void set_hud(void (*draw)(), bool show, int hotkey_scancode);
+    void hud_set_capture(bool on);
+    int take_hud_hotkey();
 
     // A drawn arrow at a window pixel (test aid, S28: a screenshot of the game's own frame does not contain the OS cursor). Any thread.
     void set_pointer(bool show, float x, float y, bool in_screenshots);

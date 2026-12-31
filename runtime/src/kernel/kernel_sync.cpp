@@ -358,6 +358,38 @@ std::string sync_wait_report() {
     return out;
 }
 
+int recover_orphaned_mutexes(std::string* note) {
+    auto set_note = [&](const std::string& s) { if (note) *note = s; };
+    if (!TryAcquireSRWLockExclusive(&g_k)) {
+        set_note("  orphaned mutexes: the kernel lock is held\n");
+        return -1;
+    }
+    struct Release { ~Release() { ReleaseSRWLockExclusive(&g_k); } } release;
+    std::vector<uint64_t> addrs;
+    for (KThread* t : g_mutex_waiters) {
+        if (!t || !t->wait_mutex) continue;
+        if (std::find(addrs.begin(), addrs.end(), t->wait_mutex) == addrs.end()) addrs.push_back(t->wait_mutex);
+    }
+    std::string body;
+    int handed = 0;
+    for (uint64_t addr : addrs) {
+        const uint32_t word = load32(addr);
+        const uint32_t owner = word & ~kHandleWaitMask;
+        if (!owner) continue;
+        auto thr = std::dynamic_pointer_cast<KThread>(handle_get(owner));
+        if (!thr || !thr->exited.load(std::memory_order_acquire)) continue;
+        char line[192];
+        std::snprintf(line, sizeof line, "  handed mutex 0x%llx from exited thread %s owner 0x%x to a waiter\n",
+                      static_cast<unsigned long long>(addr), thr->name.empty() ? "(unnamed)" : thr->name.c_str(), owner);
+        body += line;
+        unlock_mutex(addr);
+        handed++;
+    }
+    if (handed == 0) set_note("  orphaned mutexes: none\n");
+    else set_note(body);
+    return handed;
+}
+
 uint32_t arbitrate_lock(uint32_t owner, uint64_t addr, uint32_t tag) {
     if (addr & 3) return kInvalidAddress;
     const WaitTuning& wt = wait_tuning();

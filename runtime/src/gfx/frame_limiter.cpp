@@ -3,7 +3,9 @@
 // stretch. The behaviour and the thread rules are the contract in include/nxrt/frame_limiter.h.
 #include "nxrt/frame_limiter.h"
 
+#include "nxrt/config.h"
 #include "nxrt/log.h"
+#include "nxrt/qpc_scale.h"
 
 #include <windows.h>
 #include <emmintrin.h>  // _mm_pause
@@ -31,6 +33,11 @@ std::atomic<bool> g_loading{false};
 std::atomic<double> g_interval_hz{0.0};
 std::atomic<double> g_cap_floor{0.0};
 }  // namespace
+
+bool qpc_spin_on();
+uint64_t qpc_freq_hz();
+uint64_t qpc_raw();
+uint64_t ns_from_qpc(uint64_t q);
 
 struct FrameLimiter::Impl {
     std::atomic<double> target_fps{0.0};
@@ -105,11 +112,50 @@ struct FrameLimiter::Impl {
                     continue;
                 }
             }
+            if (!qpc_spin_on()) {
+                while (FrameLimiter::now_ns() < target) _mm_pause();
+                return;
+            }
+            // The last stretch is a few thousand counter ticks. Comparing the raw counter skips the
+            // division in now_ns; the last iterations use now_ns so the wake is still "ns >= target".
+            const uint64_t q = qpc_raw();
+            const uint64_t ns = ns_from_qpc(q);
+            if (ns >= target) return;
+            const uint64_t freq = qpc_freq_hz();
+            const uint64_t ticks = freq ? ((target - ns) * freq) / 1000000000ull : 0;
+            if (ticks > 4) {
+                const uint64_t qstop = q + ticks - 2;
+                while (qpc_raw() < qstop) _mm_pause();
+            }
             while (FrameLimiter::now_ns() < target) _mm_pause();
             return;
         }
     }
 };
+
+bool qpc_spin_on() {
+    static const bool on = config_get_bool("latency", "qpc_spin", true);
+    return on;
+}
+uint64_t qpc_freq_hz() {
+    static const uint64_t freq = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return static_cast<uint64_t>(f.QuadPart);
+    }();
+    return freq;
+}
+uint64_t qpc_raw() {
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return static_cast<uint64_t>(c.QuadPart);
+}
+uint64_t ns_from_qpc(uint64_t q) {
+    static const bool fast = config_get_bool("kernel", "tick_scale", true);
+    static const QpcScale scale = make_qpc_scale(1000000000ull, qpc_freq_hz());
+    if (!fast || !scale.verified) return qpc_scale_slow(q, 1000000000ull, qpc_freq_hz());
+    return scale.apply(q);
+}
 
 FrameLimiter::FrameLimiter() : impl_(new Impl) {
     impl_->timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -283,18 +329,7 @@ uint64_t FrameLimiter::last_late_ns() const {
     return impl_->last_late;
 }
 
-uint64_t FrameLimiter::now_ns() {
-    static const uint64_t freq = [] {
-        LARGE_INTEGER f;
-        QueryPerformanceFrequency(&f);
-        return static_cast<uint64_t>(f.QuadPart);
-    }();
-    LARGE_INTEGER c;
-    QueryPerformanceCounter(&c);
-    const uint64_t q = static_cast<uint64_t>(c.QuadPart);
-    // Split so the multiplication cannot overflow: (q % freq) < freq, so the product stays below 1e9 * freq.
-    return (q / freq) * 1000000000ull + ((q % freq) * 1000000000ull) / freq;
-}
+uint64_t FrameLimiter::now_ns() { return ns_from_qpc(qpc_raw()); }
 
 double suggest_vrr_cap(double refresh_hz) {
     const double under = std::max(3.0, refresh_hz * refresh_hz / 3600.0);

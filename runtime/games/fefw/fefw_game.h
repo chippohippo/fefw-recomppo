@@ -55,6 +55,9 @@ void set_clock_log(int period_s);   // live
 void frame_install(uint64_t base);
 void frame_step(float step, int target);   // once per frame (the time manager's step, frames of 1/59.94 s; the target frame rate)
 void frame_set_enabled(bool on);           // live
+// [fefw] fps_target = uncapped: frame counts follow the measured step instead of native/target, so they stay at real-time speed
+// when the frame rate moves. Off by default (the stored target).
+void frame_set_count_from_step(bool on);
 struct FrameFixInfo {
     bool installed = false, on = false, quake = false;
     float scale = 1.0f;                    // the frame's share of a 1/30 s step (1 = the game's own values)
@@ -71,6 +74,8 @@ void settings_menu(play::UiHost& host, gfx::Overlay& overlay);
 
 // fefw_res.cpp: [fefw] output / render_ratio / render / shadow_size / quality (the render configs, notes/resolution.md)
 void res_install(uint64_t base);
+// fefw_display.cpp: one log line when any stream-5 display key is set ([fefw] fps_target, cutscene_bars, hud_inset, ...).
+void display_log();
 
 // fefw_detail.cpp: [fefw] reflections / ambient_occlusion / crowd_detail / scenery_detail, the game's graphics settings files edited as
 // they load. Install before the game's file system is set up.
@@ -176,8 +181,28 @@ MouseInfo mouse_info();
 constexpr size_t kMaxFontBytes = 64ull << 20;
 bool decompress_zst(const std::vector<uint8_t>& comp, std::vector<uint8_t>& out, size_t max_bytes = kMaxFontBytes);
 
+// fefw_qol.cpp: optional gameplay pace ([qol], all off). File edits register with qol_install, before the RomFS is built;
+// map hooks register with qol_install_maps, after the cursor's own step hook. qol_apply_step runs inside the time-manager step.
+void qol_install(uint64_t base);
+void qol_install_maps(uint64_t base);
+void qol_remove();
+void qol_apply_step(float* step, float period);
+
+// fefw_experiment.cpp: optional [experiment] features (randomizer, challenge rules, battle log, hit rate, console). All off by default.
+void experiment_install();
+void experiment_frame();
+void experiment_bind_overlay(gfx::Overlay* overlay);
+
 // fefw_prompts.cpp: the button glyphs of the game's text follow the controller in use ([prompts] style; notes/prompts.md)
 void prompts_install(play::GameHost* host);
 void prompts_remove();
 void prompts_frame();      // main thread, once per frame (GamePlay::frame)
+
+// fefw_features.cpp: registers every optional feature with nxrt::features so the mod menu can toggle it.
+void register_fefw_features();
+
+// fefw_saveedit.cpp: the in-game save editor ([fefw] save_editor, off until that key is set). SAVEEDIT local toggle.
+void saveedit_bind(gfx::Overlay& overlay);
+// True when this frame belongs to the save editor, so the F1 menu stays out of the way.
+bool saveedit_draw(play::UiHost& host, gfx::Overlay& overlay);
 }  // namespace nxrt::games::fefw

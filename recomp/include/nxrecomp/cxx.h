@@ -703,8 +703,26 @@ NX_INLINE void hle_memcmp(Ctx *c) {
         if (a[i] != b[i]) { r = static_cast<uint32_t>(a[i]) - static_cast<uint32_t>(b[i]); break; }
     c->x[0] = r;
 }
+NX_INLINE bool hle_has_zero(uint64_t x) {
+    // No false negatives. A false positive only drops into the byte loop.
+    return ((x - 0x0101010101010101ull) & ~x & 0x8080808080808080ull) != 0;
+}
 NX_INLINE void hle_strcmp(Ctx *c) {
     const uint8_t *a = reinterpret_cast<const uint8_t *>(c->x[0]), *b = reinterpret_cast<const uint8_t *>(c->x[1]);
+    // Byte until `a` is 8-aligned (or the strings end). A word is then read only when both pointers are 8-aligned, so
+    // the 8 bytes stay inside one page: an 8-aligned address never straddles a page, and a string that continues into
+    // the next page has that page mapped.
+    while ((reinterpret_cast<uintptr_t>(a) & 7) && *a && *a == *b) { a++; b++; }
+    if ((reinterpret_cast<uintptr_t>(a) & 7) == 0 && (reinterpret_cast<uintptr_t>(b) & 7) == 0) {
+        for (;;) {
+            uint64_t x, y;
+            std::memcpy(&x, a, 8);
+            std::memcpy(&y, b, 8);
+            if (x != y || hle_has_zero(x)) break;
+            a += 8;
+            b += 8;
+        }
+    }
     for (;; a++, b++)
         if (*a != *b || !*a) { c->x[0] = static_cast<uint32_t>(*a) - static_cast<uint32_t>(*b); return; }
 }

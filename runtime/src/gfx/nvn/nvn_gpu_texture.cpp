@@ -31,6 +31,7 @@
 #include "nxrt/config.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/ftrace.h"
+#include "nxrt/display_opts.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/gauge.h"
 #include "nxrt/kernel.h"
@@ -3848,23 +3849,25 @@ VkSampler reserved_sampler() {
     return g_sh.reserved_sampler ? g_sh.reserved_sampler : dummy_sampler();
 }
 
-// The sampler as the display settings want it (nxrt/gfx_tuning.h): more anisotropy on filtering samplers, a LOD bias on every sampler
-// that samples colour. Nearest-filtered samplers, shadow comparison samplers and clamped single-level samplers are left as the game set them.
+// The sampler as the display settings want it (nxrt/gfx_tuning.h, nxrt/display_opts.h): portrait filtering on nearest colour samplers,
+// then more anisotropy and a LOD bias on mipped linear samplers. Shadow comparison samplers are left as the game set them.
 SamplerInfo tuned_sampler(const SamplerInfo& in) {
+    const gfx::Tuning& t = gfx::tuning();
+    const display::SamplerPolicyIn pin{in.min_filter, in.mag_filter, in.compare_mode, in.lod_bias, in.max_anisotropy};
+    const display::SamplerPolicyOut o = display::apply_sampler_policy(pin, t.anisotropy.load(std::memory_order_relaxed),
+                                                                      t.lod_bias.load(std::memory_order_relaxed),
+                                                                      t.portrait_filter.load(std::memory_order_relaxed) != 0);
     SamplerInfo s = in;
-    const int aniso = gfx::tuning().anisotropy.load(std::memory_order_relaxed);
-    const float bias = gfx::tuning().lod_bias.load(std::memory_order_relaxed);
-    if (s.compare_mode == NVN_COMPARE_MODE_COMPARE_R_TO_TEXTURE) return s;
-    const bool mips = min_filter_uses_mips(s.min_filter);
-    if (aniso > 1 && mips && vk_min_filter(s.min_filter) == VK_FILTER_LINEAR && vk_mag_filter(s.mag_filter) == VK_FILTER_LINEAR)
-        s.max_anisotropy = std::max(s.max_anisotropy, static_cast<float>(aniso));
-    if (bias != 0.0f && mips) s.lod_bias += bias;
+    s.min_filter = o.min_filter;
+    s.mag_filter = o.mag_filter;
+    s.lod_bias = o.lod_bias;
+    s.max_anisotropy = o.max_anisotropy;
     return s;
 }
 
 // sampler_for's last few answers, for the game's sampler and the tuning tuned_sampler applies (render thread, as the map): a draw's
 // samplers repeat from draw to draw (rt agent, notes/rt.md). Emptied with the map (tex_shutdown).
-struct SamplerLast { SamplerInfo in; int aniso = 0; float bias = 0.0f; VkSampler out = VK_NULL_HANDLE; };
+struct SamplerLast { SamplerInfo in; int aniso = 0; float bias = 0.0f; int portrait = 0; VkSampler out = VK_NULL_HANDLE; };
 static SamplerLast g_sampler_last[4];
 static unsigned g_sampler_last_next = 0;
 
@@ -3873,9 +3876,10 @@ VkSampler sampler_for(const SamplerInfo& game_sampler) {
     unsigned& last_next = g_sampler_last_next;
     const int aniso = gfx::tuning().anisotropy.load(std::memory_order_relaxed);
     const float bias = gfx::tuning().lod_bias.load(std::memory_order_relaxed);
+    const int portrait = gfx::tuning().portrait_filter.load(std::memory_order_relaxed);
     for (int i = 0; i < 4; ++i) {
         const SamplerLast& l = last[i];
-        if (l.out && l.aniso == aniso && l.bias == bias && l.in == game_sampler) {
+        if (l.out && l.aniso == aniso && l.bias == bias && l.portrait == portrait && l.in == game_sampler) {
             if (rt_check_on()) {   // [nvn] rt_check: the map gives the same sampler
                 const SamplerInfo s = tuned_sampler(game_sampler);
                 VkSampler m = VK_NULL_HANDLE;
@@ -3889,13 +3893,13 @@ VkSampler sampler_for(const SamplerInfo& game_sampler) {
     auto& bucket = g_sh.samplers[sampler_hash(s)];
     for (const auto& e : bucket)
         if (e.first == s) {
-            last[last_next++ % 4] = {game_sampler, aniso, bias, e.second};
+            last[last_next++ % 4] = {game_sampler, aniso, bias, portrait, e.second};
             return e.second;
         }
     const VkSampler v = create_sampler(s);
     if (v == VK_NULL_HANDLE) return dummy_sampler();
     bucket.emplace_back(s, v);
-    last[last_next++ % 4] = {game_sampler, aniso, bias, v};
+    last[last_next++ % 4] = {game_sampler, aniso, bias, portrait, v};
     return v;
 }
 

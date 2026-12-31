@@ -3,6 +3,7 @@
 // addresses of functions in this exe; the real-map case reads <exe>.map as written by /MAP.
 #include "test_framework.h"
 
+#include "nxrt/config.h"
 #include "nxrt/symbols.h"
 
 #include <windows.h>
@@ -237,4 +238,42 @@ NXTEST(describe_truncates_long_names) {
     const std::string d = nxrt::symbols_describe(a);
     CHECK(d.find("(" + long_name.substr(0, 120) + "+0x0)") != std::string::npos);
     CHECK(d.find(long_name.substr(0, 121)) == std::string::npos);
+}
+
+NXTEST(module_map_names_a_dll_without_touching_the_exe) {
+#ifdef NXRT_TEST_MOD_PATH
+    HMODULE dll = LoadLibraryA(NXRT_TEST_MOD_PATH);
+    REQUIRE(dll != nullptr);
+    FARPROC proc = GetProcAddress(dll, "nxmod_init");
+    REQUIRE(proc != nullptr);
+    const uint64_t fn = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(proc));
+    const uint64_t base = reinterpret_cast<uint64_t>(dll);
+    char rva[32];
+    std::snprintf(rva, sizeof rva, "%016llX", static_cast<unsigned long long>(fn - base + kPreferred));
+    std::string text = " testmod\r\n\r\n Timestamp is 6ad920f5 (Wed Oct 21 15:30:45 2026)\r\n\r\n";
+    text += " Preferred load address is 0000000140000000\r\n\r\n";
+    text += " Start         Length     Name                   Class\r\n";
+    text += " 0001:00000000 00ffffffH .text                   CODE\r\n\r\n";
+    text += "  Address         Publics by Value              Rva+Base               Lib:Object\r\n\r\n";
+    text += std::string(" 0001:00000000 nxmod_init ") + rva + "     test.obj\r\n";
+    CHECK(nxrt::symbols_load_module_text(base, "nxrt_test_mod.dll", text) >= 1u);
+    const auto s = nxrt::symbols_lookup(fn);
+    CHECK(s.from_map);
+    CHECK_EQ(s.symbol, std::string("nxmod_init"));
+    CHECK(s.module.find("nxrt_test_mod") != std::string::npos);
+    CHECK_EQ(s.offset, fn - base);
+    nxrt::symbols_load_map_text(make_map({{"nxrt_symtest_marker", fn_addr(&nxrt_symtest_marker)}}));
+    const auto exe = nxrt::symbols_lookup(fn_addr(&nxrt_symtest_marker));
+    CHECK(exe.symbol.find("nxrt_symtest_marker") != std::string::npos);
+    CHECK(exe.module == exe_name());
+    nxrt::symbols_clear_module_maps();
+    const auto cleared = nxrt::symbols_lookup(fn);
+    CHECK(!cleared.from_map);
+    FreeLibrary(dll);
+#else
+    nxtest::skip("NXRT_TEST_MOD_PATH is not defined");
+#endif
+    nxrt::config_set("diag", "module_maps", "false");
+    CHECK_EQ(nxrt::symbols_load_process_maps(), 0u);
+    nxrt::config_set("diag", "module_maps", "true");
 }

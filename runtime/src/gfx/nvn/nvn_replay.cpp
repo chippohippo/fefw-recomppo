@@ -1234,6 +1234,7 @@ TPoolCache g_tpool_cache;
 
 int g_tune_aniso = 0;
 float g_tune_bias = 0.0f;
+int g_tune_portrait = 0;
 
 SamplerInfo unfiltered(SamplerInfo s);
 struct SPoolCache {
@@ -1247,6 +1248,7 @@ struct SPoolCache {
         VkSampler vk_smp_unfilt = VK_NULL_HANDLE;
         int aniso = -1;
         float bias = 0.0f;
+        int portrait = -1;
     };
     uint64_t uid = 0;
     uint64_t seq = ~0ull;
@@ -1265,11 +1267,13 @@ struct SPoolCache {
                     r.has_sampler = true;
                     const int aniso = g_tune_aniso;
                     const float bias = g_tune_bias;
-                    if (sl.aniso != aniso || sl.bias != bias) {
+                    const int portrait = g_tune_portrait;
+                    if (sl.aniso != aniso || sl.bias != bias || sl.portrait != portrait) {
                         sl.vk_smp = sampler_for(sl.smp);
                         sl.vk_smp_unfilt = VK_NULL_HANDLE;
                         sl.aniso = aniso;
                         sl.bias = bias;
+                        sl.portrait = portrait;
                     }
                     r.vk_smp = sl.vk_smp;
                     r.vk_smp_unfilt = sl.vk_smp_unfilt;
@@ -1289,13 +1293,16 @@ struct SPoolCache {
                 sl.vk_smp = VK_NULL_HANDLE;
                 sl.vk_smp_unfilt = VK_NULL_HANDLE;
                 sl.aniso = -1;
+                sl.portrait = -1;
                 if (used) {
                     sl.smp = r.smp;
                     const int aniso = nxrt::gfx::tuning().anisotropy.load(std::memory_order_relaxed);
                     const float bias = nxrt::gfx::tuning().lod_bias.load(std::memory_order_relaxed);
+                    const int portrait = nxrt::gfx::tuning().portrait_filter.load(std::memory_order_relaxed);
                     sl.vk_smp = sampler_for(sl.smp);
                     sl.aniso = aniso;
                     sl.bias = bias;
+                    sl.portrait = portrait;
                     r.vk_smp = sl.vk_smp;
                 }
             }
@@ -7391,6 +7398,7 @@ void replay_begin_submit(Frame& f) {
     ++g_mirror_inv_seq;
     g_tune_aniso = nxrt::gfx::tuning().anisotropy.load(std::memory_order_relaxed);
     g_tune_bias = nxrt::gfx::tuning().lod_bias.load(std::memory_order_relaxed);
+    g_tune_portrait = nxrt::gfx::tuning().portrait_filter.load(std::memory_order_relaxed);
     if (extras::LowLatency* ll = extras::lowlat()) ll->submit_begin();     // RENDERSUBMIT_START of the frame (S14)
     if (g_trace_frame == -2) {
         // [nvn] trace_frame = "6050" or "6050,9300": every listed presented frame is traced (the first one is the main one)

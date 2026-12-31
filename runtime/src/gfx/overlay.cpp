@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Dear ImGui overlay (declarations in include/nxrt/overlay.h). ImGui and its Vulkan backend are pinned in cmake/gfx_deps.cmake.
 #include "nxrt/overlay.h"
+#include "nxrt/pcux.h"
 
 #include <windows.h>
 
@@ -28,6 +29,7 @@
 #include <imgui_internal.h>
 
 #include "nxrt/config.h"
+#include "nxrt/features.h"
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
 #include "nxrt/menu_i18n.h"
@@ -39,6 +41,7 @@
 #include "nxrt/rtl_text.h"
 #include "nxrt/services_api.h"
 #include "extras/framegen.h"
+#include "feature_menu.h"
 #include "extras/overlay_composite.h"
 #include "fps_stats.h"
 
@@ -286,9 +289,13 @@ struct Overlay::Impl {
     float ui_scale = 0.f;             // 0: not applied yet
     bool backend_ready = false;
     std::atomic<bool> visible{false};
+    std::atomic<bool> features_open{false};   // the mod menu (F9), drawn instead of the settings menu while visible
     std::mutex mu;                    // guards the ImGui context: events arrive on the game's main thread, drawing happens on the presenting thread
     int toggle_sc = SDL_SCANCODE_F1;
+    int features_sc = SDL_SCANCODE_UNKNOWN;   // [mods] menu_key, default F9; UNKNOWN when the mod menu key is off
     int trace_sc = SDL_SCANCODE_UNKNOWN;   // [gfx] trace_key: trace the next frame (draws, shaders, targets) into the log
+    int extra_sc = 0;                      // SAVEEDIT: a second hotkey (0 = none); it never reaches the game
+    std::function<void()> extra_fn;
     bool restore_relative = false;
     std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
     uint64_t drawn = 0;
@@ -325,6 +332,13 @@ struct Overlay::Impl {
     std::atomic<int> counter_corner{0};
     std::atomic<int> counter_detail{1};
     std::atomic<bool> counter_in_shots{false};
+    // Optional HUD (set_hud): drawn with the menu hidden. The function pointer is set before frames, or replaced from the main thread
+    // before the present thread calls it; the flags are atomics so the callback can arm keyboard capture without taking mu.
+    std::atomic<void (*)()> hud_draw{nullptr};
+    std::atomic<bool> hud_show{false};
+    std::atomic<bool> hud_capture{false};
+    std::atomic<int> hud_hotkey{0};
+    std::atomic<int> hud_hotkey_presses{0};
     bool counter_was_on = false;
     bool counter_have_prev = false;
     std::chrono::steady_clock::time_point counter_prev{};
@@ -398,6 +412,10 @@ void Overlay::Impl::build_ui() {
 }
 
 void Overlay::Impl::build_ui_inner() {
+    if (features_open.load(std::memory_order_relaxed)) {
+        if (draw_feature_menu()) want_hide.store(true);
+        return;
+    }
     if (menu) {
         menu();
         return;
@@ -515,6 +533,36 @@ void Overlay::Impl::update_scale(const VkExtent2D& extent) {
     style.FontScaleDpi = want;
 }
 
+bool same_key_name(const std::string& a, const char* b) {
+    size_t i = 0;
+    for (; b[i]; ++i) {
+        if (i >= a.size()) return false;
+        const unsigned char ca = static_cast<unsigned char>(a[i]);
+        const unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (std::tolower(ca) != std::tolower(cb)) return false;
+    }
+    return i == a.size();
+}
+
+// [mods] menu_key. "none" or empty turns the mod menu key off. A name SDL does not know, or the settings key, falls back to F9
+// (F5 when that is the settings key) so the two menus never share a key.
+int mod_menu_scancode(int settings_sc) {
+    const std::string key = config_get_str("mods", "menu_key", "F9");
+    if (key.empty() || same_key_name(key, "none")) return SDL_SCANCODE_UNKNOWN;
+    SDL_Scancode sc = SDL_GetScancodeFromName(key.c_str());
+    if (sc == SDL_SCANCODE_UNKNOWN) {
+        NXLOG_W(kTag, "unknown [mods] menu_key '%s': using F9", key.c_str());
+        sc = SDL_SCANCODE_F9;
+    }
+    if (sc == settings_sc) {
+        const SDL_Scancode alt = settings_sc == SDL_SCANCODE_F9 ? SDL_SCANCODE_F5 : SDL_SCANCODE_F9;
+        const std::string alt_name = SDL_GetScancodeName(alt);
+        NXLOG_W(kTag, "[mods] menu_key is the settings key; the mod menu uses %s", alt_name.c_str());
+        sc = alt;
+    }
+    return sc;
+}
+
 std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error) {
     if (!ctx.device || !ctx.renderer) {
         if (error) *error = "overlay needs a device and a renderer";
@@ -537,6 +585,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
     const std::string key = config_get_str("gfx", "overlay_key", "F1");
     if (const SDL_Scancode sc = SDL_GetScancodeFromName(key.c_str()); sc != SDL_SCANCODE_UNKNOWN) s.toggle_sc = sc;
     else NXLOG_W(kTag, "unknown [gfx] overlay_key '%s': using F1", key.c_str());
+    s.features_sc = mod_menu_scancode(s.toggle_sc);
     {   // [gfx] trace_key: empty = off
         const std::string tk = config_get_str("gfx", "trace_key", "");
         if (!tk.empty()) {
@@ -685,7 +734,9 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
         return nullptr;
     }
     s.backend_ready = true;
-    NXLOG_I(kTag, "overlay ready (toggle key %s)", SDL_GetScancodeName(static_cast<SDL_Scancode>(s.toggle_sc)));
+    const std::string settings_key = SDL_GetScancodeName(static_cast<SDL_Scancode>(s.toggle_sc));
+    const std::string mod_key = s.features_sc == SDL_SCANCODE_UNKNOWN ? std::string("off") : SDL_GetScancodeName(static_cast<SDL_Scancode>(s.features_sc));
+    NXLOG_I(kTag, "overlay ready (toggle key %s, mod menu %s)", settings_key.c_str(), mod_key.c_str());
     return o;
 }
 
@@ -700,6 +751,7 @@ Overlay::~Overlay() {
 
 void Overlay::set_visible(bool v) {
     Impl& s = *impl_;
+    if (!v) s.features_open.store(false, std::memory_order_relaxed);
     if (s.visible == v) return;
     s.visible = v;
     if (v) {
@@ -726,6 +778,10 @@ bool Overlay::visible() const { return impl_->visible; }
 void Overlay::toggle() { set_visible(!impl_->visible); }
 int Overlay::toggle_scancode() const { return impl_->toggle_sc; }
 void Overlay::set_toggle_scancode(int sc) { impl_->toggle_sc = sc; }
+void Overlay::set_extra_key(int scancode, std::function<void()> fn) {
+    impl_->extra_sc = scancode;
+    impl_->extra_fn = std::move(fn);
+}
 uint64_t Overlay::frames_drawn() const { return impl_->drawn; }
 
 void Overlay::set_pointer(bool show, float x, float y, bool in_screenshots) {
@@ -735,6 +791,15 @@ void Overlay::set_pointer(bool show, float x, float y, bool in_screenshots) {
     s.ptr_in_shots.store(in_screenshots, std::memory_order_relaxed);
     s.ptr_show.store(show, std::memory_order_relaxed);
 }
+
+void Overlay::set_hud(void (*draw)(), bool show, int hotkey_scancode) {
+    impl_->hud_draw.store(draw, std::memory_order_relaxed);
+    impl_->hud_hotkey.store(hotkey_scancode, std::memory_order_relaxed);
+    if (!show || !draw) impl_->hud_capture.store(false, std::memory_order_relaxed);
+    impl_->hud_show.store(show && draw != nullptr, std::memory_order_relaxed);
+}
+void Overlay::hud_set_capture(bool on) { impl_->hud_capture.store(on, std::memory_order_relaxed); }
+int Overlay::take_hud_hotkey() { return impl_->hud_hotkey_presses.exchange(0, std::memory_order_relaxed); }
 
 void Overlay::set_counter(const CounterConfig& c) {
     Impl& s = *impl_;
@@ -1023,7 +1088,9 @@ void Overlay::Impl::draw_keyboard(double now_s) {
 }
 
 bool Overlay::keyboard_open() const { return impl_->kb_poll(); }
-bool Overlay::blocks_game() const { return impl_->visible || impl_->kb_poll(); }
+bool Overlay::blocks_game() const {
+    return impl_->visible || impl_->kb_poll() || (impl_->hud_show.load(std::memory_order_relaxed) && impl_->hud_capture.load(std::memory_order_relaxed));
+}
 void Overlay::set_keyboard_abxy(bool by_label) { impl_->kb_by_label.store(by_label, std::memory_order_relaxed); }
 
 uint64_t Overlay::set_keyboard_pad(uint64_t buttons, int lx, int ly) {
@@ -1119,13 +1186,46 @@ bool Overlay::handle_event(const input::Event& e) {
         }
         return true;
     }
+    if (s.features_sc != SDL_SCANCODE_UNKNOWN && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.features_sc) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) {
+            if (s.visible.load(std::memory_order_relaxed) && s.features_open.load(std::memory_order_relaxed)) {
+                s.features_open.store(false, std::memory_order_relaxed);
+                set_visible(false);
+                NXLOG_I(kTag, "mod menu hidden");
+            } else {
+                features::invalidate_mods();
+                s.features_open.store(true, std::memory_order_relaxed);
+                if (!s.visible.load(std::memory_order_relaxed)) set_visible(true);
+                NXLOG_I(kTag, "mod menu shown");
+            }
+        }
+        return true;   // the mod menu key never reaches the game
+    }
     if ((e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.toggle_sc) {
-        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle();
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) {
+            if (s.features_open.load(std::memory_order_relaxed) && s.visible.load(std::memory_order_relaxed)) {
+                s.features_open.store(false, std::memory_order_relaxed);   // F1 returns to the settings menu
+                NXLOG_I(kTag, "mod menu closed");
+            } else {
+                toggle();
+            }
+        }
         return true;   // the toggle key never reaches the game (press, repeat and release)
+    }
+    const int hud_key = s.hud_hotkey.load(std::memory_order_relaxed);
+    if (hud_key && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == hud_key) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) s.hud_hotkey_presses.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+    // SAVEEDIT: the save editor's own key. It is swallowed only when a game registered one.
+    if (s.extra_sc != 0 && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.extra_sc) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat) && s.extra_fn) s.extra_fn();
+        return true;
     }
     const bool kb = s.kb_poll();
     if (kb && (e.type == EventType::KeyDown || e.type == EventType::KeyUp || e.type == EventType::Text)) return s.kb_key_event(e);
-    if (!s.visible && !kb) return false;
+    const bool hud_cap = s.hud_show.load(std::memory_order_relaxed) && s.hud_capture.load(std::memory_order_relaxed);
+    if (!s.visible && !kb && !hud_cap) return false;
     std::lock_guard<std::mutex> lk(s.mu);
     ImGuiContext* prev = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(s.imgui);
@@ -1167,6 +1267,10 @@ bool Overlay::handle_event(const input::Event& e) {
     ImGui::SetCurrentContext(prev);
     // the on-screen keyboard takes the whole mouse while it is up
     if (kb) consumed = e.type == EventType::MouseMotion || e.type == EventType::MouseButtonDown || e.type == EventType::MouseButtonUp || e.type == EventType::MouseWheel;
+    // the experiment console takes the keyboard (and mouse buttons) so a typed command does not reach the game
+    if (hud_cap && (e.type == EventType::KeyDown || e.type == EventType::KeyUp || e.type == EventType::Text || e.type == EventType::MouseButtonDown ||
+                    e.type == EventType::MouseButtonUp || e.type == EventType::MouseWheel))
+        return true;
     return consumed;
 }
 
@@ -1386,6 +1490,28 @@ void Overlay::Impl::draw_note(const FrameInfo& f) {
     dl->AddText(font, size, ImVec2(x0 + pad, y0 + pad), IM_COL32(255, 255, 255, 220), text);
 }
 
+void draw_pcux_notes(const FrameInfo& f, const std::string& toast, const std::string& keys) {
+    ImFont* font = ImGui::GetFont();
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float size = std::clamp(std::round(static_cast<float>(f.extent.height) / 52.f), 13.f, 28.f);
+    const float pad = size * 0.45f;
+    if (!toast.empty()) {
+        const ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, toast.c_str());
+        const float W = static_cast<float>(f.extent.width);
+        const float x0 = (W - sz.x) * 0.5f - pad;
+        const float y0 = size * 3.2f;
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + sz.x + 2.f * pad, y0 + sz.y + 2.f * pad), IM_COL32(0, 0, 0, 170), size * 0.3f);
+        dl->AddText(font, size, ImVec2(x0 + pad, y0 + pad), IM_COL32(255, 244, 220, 255), toast.c_str());
+    }
+    if (!keys.empty()) {
+        const ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, keys.c_str());
+        const float margin = size * 0.8f;
+        const float y0 = static_cast<float>(f.extent.height) - margin - sz.y - 2.f * pad;
+        dl->AddRectFilled(ImVec2(margin, y0), ImVec2(margin + sz.x + 2.f * pad, y0 + sz.y + 2.f * pad), IM_COL32(0, 0, 0, 150), size * 0.3f);
+        dl->AddText(font, size, ImVec2(margin + pad, y0 + pad), IM_COL32(230, 240, 255, 255), keys.c_str());
+    }
+}
+
 void Overlay::draw(const FrameInfo& f) {
     Impl& s = *impl_;
     if (s.want_hide.exchange(false)) set_visible(false);   // the menu asked to close during the last frame (mu is not held here)
@@ -1400,7 +1526,11 @@ void Overlay::draw(const FrameInfo& f) {
     const bool notes_ok = !s.visible && !kb_on && !s.ctx.renderer->capture_pending();
     const bool update_on = notes_ok && s.update_note_visible(now_s, dt_s);
     const bool pad_on = notes_ok && s.pad_note_visible(dt_s);
-    if (!s.visible && !counter_on && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on) {
+    const std::string pc_toast = pcux::toast_text();
+    const std::string pc_keys = pcux::overlay_text();
+    const bool pc_on = (!pc_toast.empty() || !pc_keys.empty()) && !s.ctx.renderer->capture_pending();
+    const bool hud_on = s.hud_show.load(std::memory_order_relaxed) && s.hud_draw.load(std::memory_order_relaxed) && !s.ctx.renderer->capture_pending();
+    if (!s.visible && !counter_on && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on && !pc_on && !hud_on) {
         s.last_frame = now;
         s.counter_was_on = false;
         return;
@@ -1423,7 +1553,7 @@ void Overlay::draw(const FrameInfo& f) {
     }
     // a screenshot leaves the counter out unless asked for; with the menu hidden there is then nothing to draw
     const bool show_counter = counter_on && (s.counter_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
-    if (!s.visible && !show_counter && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on) {
+    if (!s.visible && !show_counter && !note_on && !mods_on && !update_on && !pad_on && !ptr_on && !kb_on && !pc_on && !hud_on) {
         s.last_frame = now;
         return;
     }
@@ -1455,6 +1585,7 @@ void Overlay::draw(const FrameInfo& f) {
     const float under_mods = mods_on ? s.draw_mods_note(f) : 0.f;
     const float under_update = update_on ? s.draw_update_note(f, under_mods) : under_mods;
     if (pad_on) s.draw_pad_note(f, under_update);
+    if (pc_on) draw_pcux_notes(f, pc_toast, pc_keys);
     if (ptr_on) {   // a plain arrow, white with a dark outline, sized with the frame height
         const float k = std::max(1.f, static_cast<float>(f.extent.height) / 720.f);
         const float x = s.ptr_x.load(std::memory_order_relaxed), y = s.ptr_y.load(std::memory_order_relaxed);
@@ -1465,6 +1596,8 @@ void Overlay::draw(const FrameInfo& f) {
         dl->AddConvexPolyFilled(poly, 7, IM_COL32(255, 255, 255, 255));
         dl->AddPolyline(poly, 7, IM_COL32(0, 0, 0, 255), ImDrawFlags_Closed, 1.5f * k);
     }
+    if (hud_on)
+        if (void (*draw_hud)() = s.hud_draw.load(std::memory_order_relaxed)) draw_hud();
     ImGui::Render();
 
     // one dynamic-rendering pass that draws the ImGui draw data into view

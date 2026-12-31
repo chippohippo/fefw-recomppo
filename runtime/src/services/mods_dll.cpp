@@ -22,6 +22,7 @@
 #include "nxrt/boot_timeline.h"
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
+#include "nxrt/features.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/game.h"
 #include "nxrt/hooks.h"
@@ -327,6 +328,7 @@ uint32_t api_mod_count() {
         namespace stdfs = std::filesystem;
         const stdfs::path root = stdfs::u8path(mods_dir());
         for (const RomfsMod& m : installed_mods()) {
+            if (!features::mod_enabled(m.name)) continue;
             const std::u8string s = (root / stdfs::u8path(m.name)).lexically_normal().u8string();
             st().folders.emplace_back(reinterpret_cast<const char*>(s.data()), s.size());
         }
@@ -687,7 +689,7 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
     st().main_base = base;
     // a mod whose hook sites this build was not lifted with, or that uses unknown site kinds: say so on screen as well as in the log
     for (const RomfsMod& mod : installed_mods()) {
-        if (mod.exefs.empty()) continue;
+        if (!features::mod_enabled(mod.name) || mod.exefs.empty()) continue;
         const ModSiteCheck check = check_mod_sites_against(u8(std::filesystem::u8path(mod.exefs).parent_path()), lifted_sites());
         if (!check.unknown.empty()) {
             std::string kinds;
@@ -711,7 +713,7 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
     }
     namespace stdfs = std::filesystem;
     for (const RomfsMod& mod : installed_mods()) {
-        if (mod.exefs.empty()) continue;
+        if (!features::mod_enabled(mod.name) || mod.exefs.empty()) continue;
         std::error_code ec;
         std::vector<stdfs::path> dlls;
         for (const stdfs::directory_entry& e : stdfs::directory_iterator(stdfs::u8path(mod.exefs), ec)) {

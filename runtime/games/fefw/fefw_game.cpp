@@ -2,6 +2,7 @@
 // Fire Emblem: Fortune's Weave: the whole game module as one nxrt::game::Info (fefw_game.h). Play-mode hooks come here as they are found.
 #include "fefw_game.h"
 #include "nxrt/jc2_mouse.h"
+#include "nxrt/overlay.h"
 
 #include <chrono>
 #include <string>
@@ -19,7 +20,8 @@ namespace {
 // The game reads only the Switch pad, so every key presses a Switch button or pushes a stick (a key pushes it all the way). The game module
 // has no menu or play detection, so play mode's context stays `menu` (play.cpp: no ProcessInput hook) and every binding is in
 // [bindings.all], which works in menus and in the plaza alike. Clear of the runtime's own keys: F1 (this menu), F2 (frame rate counter),
-// Alt+Enter (full screen). The first key of a button is the one the keyboard prompts show (prompt_resolve.cpp input_for_button).
+// F9 (the mod menu, [mods] menu_key), Alt+Enter (full screen). The first key of a button is the one the keyboard prompts show
+// (prompt_resolve.cpp input_for_button).
 struct FactoryKey {
     const char* key;      // SDL scancode name
     play::Act act;
@@ -102,6 +104,7 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     uipanes_install(base);
     camlook_install(base, host);
     prompts_install(host);
+    register_fefw_features();
 }
 void remove_all() {
     prompts_remove();
@@ -142,6 +145,7 @@ void frame_all(bool, double, play::GameFrame*) {
     was_deferred = deferred;
     hid::jc2_mouse_defer_clicks(deferred);
     uipanes_frame();
+    experiment_frame();
 }
 
 // The picture's shape for play mode's pointer geometry (window <-> picture, the Joy-Con 2 mouse's pointer hand-over): the output when it
@@ -154,6 +158,11 @@ play::DisplayLive display_live() {
     return d;
 }
 
+void bind_overlays(gfx::Overlay* overlay) {
+    experiment_bind_overlay(overlay);
+    if (overlay) saveedit_bind(*overlay);
+}
+
 const play::GamePlay& game_play() {
     static const play::GamePlay t = [] {
         play::GamePlay p;
@@ -162,6 +171,7 @@ const play::GamePlay& game_play() {
         p.remove = &remove_all;
         p.frame = &frame_all;
         p.settings_menu = &settings_menu;
+        p.bind_overlay = &bind_overlays;
         p.display_live = &display_live;   // fefw_menu.cpp: the F1 menu in place of the base settings page
         return p;
     }();
