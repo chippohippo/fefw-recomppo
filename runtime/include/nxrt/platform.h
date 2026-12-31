@@ -31,6 +31,10 @@ void* native_hwnd();                          // the Win32 HWND of the window (n
 void set_window_title(const char* title);
 void pixel_size(int* w, int* h);              // client size in pixels (0, 0 while minimised)
 bool set_window_size(int w, int h);           // windowed size in screen coordinates
+bool window_position(int* x, int* y);         // windowed top-left in screen coordinates; false without a window
+bool set_window_position(int x, int y);
+bool set_always_on_top(bool on);
+bool cursor_screen(int* x, int* y);           // OS cursor in screen pixels
 bool minimized();
 bool focused();
 bool visible();
@@ -82,6 +86,12 @@ struct GamepadRaw {
 bool gamepad_poll(uint32_t id, GamepadRaw* out);                       // false when no such pad is open
 bool gamepad_sensors(uint32_t id, float accel[3], float gyro[3]);      // latest accelerometer (m/s^2) and gyro (rad/s) in SDL's axes; false without both sensors
 bool gamepad_rumble(uint32_t id, uint16_t low, uint16_t high, uint32_t duration_ms);   // 0..65535 per motor; (0, 0) stops it; false when unsupported
+// SDL's joystick GUID as 32 hex digits. False when the id is not open or the GUID is all zeros.
+bool gamepad_guid(uint32_t id, char* out, int cap);
+// Battery percent 0..100. False when the pad does not report one (wired pads often do not).
+bool gamepad_battery_percent(uint32_t id, int* percent);
+// Ask the next pump to look again for a controller XInput sees and SDL does not (a replug the events missed).
+void rearm_pad_rescan();
 
 // Switch 2 controllers on a USB cable that SDL lists only as plain joysticks, because another program (Steam, for one) has the pad's
 // second USB interface open: checked by trying to open it. The count grows by one for each such pad SDL reports, and the overlay
