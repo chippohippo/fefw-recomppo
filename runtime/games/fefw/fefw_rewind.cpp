@@ -70,7 +70,7 @@ struct State {
     bool installed = false;
     bool undo_move = false;
     bool rewind_turn = false;
-    Hotkey undo_key = Hotkey::F3;
+    Hotkey undo_key = Hotkey::Insert;
     Hotkey rewind_key = Hotkey::Home;
     int cap = rewind::kDefaultCap;
     bool undo_was = false;
@@ -137,7 +137,7 @@ Hotkey read_key(const char* key, Hotkey def) {
 void read_cfg(State& s) {
     s.undo_move = config_get_bool("rewind", "undo_move", false);
     s.rewind_turn = config_get_bool("rewind", "rewind_turn", false);
-    s.undo_key = read_key("undo_move_key", Hotkey::F3);
+    s.undo_key = read_key("undo_move_key", Hotkey::Insert);
     s.rewind_key = read_key("rewind_turn_key", Hotkey::Home);
     const int cap = config_has("rewind", "history") ? static_cast<int>(config_get_int("rewind", "history", rewind::kDefaultCap))
                                                     : rewind::kDefaultCap;

@@ -89,7 +89,7 @@ Creating a profile from the menu writes a file that lists every mod installed at
 | `mods` | `profiles` | `<mods>/profiles` | Folder of `<name>.txt` profiles. |
 | `mods` | `data` | `<mods>/data` | Folder whose subdirectories are loose data mods. |
 | `features` | *(the feature's key)* | off | One boolean per `add()`. |
-| `rewind` | `undo_move` | off | Snapshot battle RAM and undo the last confirmed unit action (`undo_move_key`, default F3). |
+| `rewind` | `undo_move` | off | Snapshot battle RAM and undo the last confirmed unit action (`undo_move_key`, default Insert). |
 | `rewind` | `rewind_turn` | off | Snapshot at each player-phase start and restore it (`rewind_turn_key`, default Home). |
 
 ## Tests
@@ -100,13 +100,13 @@ The menu itself needs a Windows build and a game window: press F9, tick a featur
 
 ## Default hotkeys
 
-Every one of these is configurable. F3 is the default undo-move key and does nothing until `[rewind] undo_move` is on.
+Every one of these is configurable. F3 is left unbound so a player can assign it.
 
 | Key | Default action | Config |
 | --- | --- | --- |
 | F1 | Settings menu | `[gfx] overlay_key` |
 | F2 | Frame-rate counter | `[fps] key` in `controls.ini` |
-| F3 | Undo last confirmed unit action, when `[rewind] undo_move` is on | `[rewind] undo_move_key` |
+| F3 | Unbound | |
 | F4 | Hold for battle / cutscene skip | `[qol] skip_key` |
 | F5 | Hold for turbo | `[qol] turbo_key` |
 | F6 | Save editor | `[fefw] save_editor_key` |
@@ -117,4 +117,5 @@ Every one of these is configurable. F3 is the default undo-move key and does not
 | F11 | Fullscreen, when `[pc] shortcuts` is on | |
 | F12 | Screenshot, when `[pc] shortcuts` is on | |
 | Alt+Enter | Full screen | |
+| Insert | Undo last confirmed unit action, when `[rewind] undo_move` is on | `[rewind] undo_move_key` |
 | Home | Rewind to the start of this player phase, when `[rewind] rewind_turn` is on | `[rewind] rewind_turn_key` |

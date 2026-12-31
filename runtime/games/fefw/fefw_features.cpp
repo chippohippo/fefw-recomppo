@@ -67,7 +67,7 @@ void register_fefw_features() {
         Desc undo;
         undo.id = "rewind_undo_move";
         undo.name = "Undo unit move";
-        undo.description = "The undo-move key (default F3) restores the battle state from before the last confirmed action.";
+        undo.description = "The undo-move key (default Insert) restores the battle state from before the last confirmed action.";
         undo.section = "rewind";
         undo.key = "undo_move";
         undo.apply = Apply::Live;
