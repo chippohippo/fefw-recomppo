@@ -813,6 +813,25 @@ bool create_profile(const char* name, std::string* err) {
     return write_profile(raw.c_str(), entries, err);
 }
 
+bool move_profile_entry(const char* name, size_t from, size_t to, std::string* err) {
+    const std::string raw = trim(name ? name : "");
+    if (!valid_profile_name(raw)) {
+        if (err) *err = "invalid profile name";
+        return false;
+    }
+    std::vector<Entry> entries;
+    if (!load_entries(raw, entries, err)) return false;
+    if (from >= entries.size() || to >= entries.size()) {
+        if (err) *err = "that row is not in the profile";
+        return false;
+    }
+    if (from == to) return true;
+    Entry moved = entries[from];
+    entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(from));
+    entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(to), std::move(moved));
+    return write_profile(raw.c_str(), entries, err);
+}
+
 std::vector<Choice> mod_choices() {
     const Lists lists = copy_lists();
     const Kind kind = classify(active_profile());
@@ -822,12 +841,57 @@ std::vector<Choice> mod_choices() {
         load_entries(active_profile(), entries, &err);
     }
     std::vector<Choice> out;
+    if (kind == Kind::Named) {
+        std::vector<char> used_mod(lists.mods.size(), 0);
+        std::vector<char> used_data(lists.data_ids.size(), 0);
+        for (const Entry& e : entries) {
+            Choice c;
+            c.data = e.data;
+            c.selected = e.on;
+            if (!e.data) {
+                const std::vector<size_t> hits = match_mods(lists.mods, e.value);
+                if (!hits.empty()) {
+                    used_mod[hits[0]] = 1;
+                    c.id = lists.mods[hits[0]].name;
+                    c.label = lists.mods[hits[0]].name;
+                } else {
+                    c.id = e.value;
+                    c.label = e.value;
+                }
+            } else {
+                c.id = e.value;
+                c.label = e.value;
+                for (size_t i = 0; i < lists.data_ids.size(); ++i)
+                    if (data_match(e.value, lists.data_ids[i])) used_data[i] = 1;
+            }
+            out.push_back(std::move(c));
+        }
+        for (size_t i = 0; i < lists.mods.size(); ++i) {
+            if (used_mod[i]) continue;
+            Choice c;
+            c.data = false;
+            c.id = lists.mods[i].name;
+            c.label = lists.mods[i].name;
+            c.selected = false;
+            out.push_back(std::move(c));
+        }
+        for (size_t i = 0; i < lists.data_ids.size(); ++i) {
+            if (used_data[i]) continue;
+            Choice c;
+            c.data = true;
+            c.id = lists.data_ids[i];
+            c.label = lists.data_ids[i];
+            c.selected = false;
+            out.push_back(std::move(c));
+        }
+        return out;
+    }
     for (const services::RomfsMod& m : lists.mods) {
         Choice c;
         c.data = false;
         c.id = m.name;
         c.label = m.name;
-        c.selected = kind == Kind::All ? true : kind == Kind::None ? false : entry_selected(entries, false, m.name);
+        c.selected = kind == Kind::All;
         out.push_back(std::move(c));
     }
     for (const std::string& id : lists.data_ids) {
@@ -835,23 +899,8 @@ std::vector<Choice> mod_choices() {
         c.data = true;
         c.id = id;
         c.label = id;
-        c.selected = kind == Kind::Named && entry_selected(entries, true, id);
+        c.selected = false;
         out.push_back(std::move(c));
-    }
-    if (kind == Kind::Named) {
-        for (const Entry& e : entries) {
-            if (!e.data) continue;
-            bool have = false;
-            for (const Choice& c : out)
-                if (c.data && data_match(e.value, c.id)) have = true;
-            if (have) continue;
-            Choice c;
-            c.data = true;
-            c.id = e.value;
-            c.label = e.value;
-            c.selected = e.on;
-            out.push_back(std::move(c));
-        }
     }
     return out;
 }

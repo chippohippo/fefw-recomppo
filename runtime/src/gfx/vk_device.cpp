@@ -748,6 +748,7 @@ extras::StreamlineGateDecision probe_streamline_gate(const std::string& app_name
 std::unique_ptr<Device> Device::create(const DeviceDesc& desc, std::string* error) {
     std::unique_ptr<Device> d(new Device());
     d->impl_ = new Impl();
+    d->desc_ = desc;
     std::string err;
     if (!d->init(desc, &err)) {
         NXLOG_E(kTag, "device creation failed: %s", err.c_str());
@@ -1500,11 +1501,13 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     return true;
 }
 
-Device::~Device() {
-    if (device_) vkDeviceWaitIdle(device_);
+void Device::destroy_vulkan(bool wait) {
+    if (wait && device_ && !lost_) vkDeviceWaitIdle(device_);
     if (impl_) {
-        if (impl_->once_fence) { vkDestroyFence(device_, impl_->once_fence, nullptr); vk_gauge_fences().sub(1); }
-        if (impl_->once_pool) { vkDestroyCommandPool(device_, impl_->once_pool, nullptr); vk_gauge_command_pools().sub(1); }
+        if (impl_->once_fence && device_) { vkDestroyFence(device_, impl_->once_fence, nullptr); vk_gauge_fences().sub(1); }
+        impl_->once_fence = VK_NULL_HANDLE;
+        if (impl_->once_pool && device_) { vkDestroyCommandPool(device_, impl_->once_pool, nullptr); vk_gauge_command_pools().sub(1); }
+        impl_->once_pool = VK_NULL_HANDLE;
     }
     unregister_vma_gauges();   // before the allocator goes: the gauges read it (the registry lock makes this wait for a running read)
     extras::framegen_shutdown(this);
@@ -1513,20 +1516,52 @@ Device::~Device() {
     extras::xess_shutdown();   // the XeSS context holds device memory
     if (impl_ && vma_) {
         for (auto& [mt, pool] : impl_->demotable_active) if (pool) vmaDestroyPool(vma_, pool);
+        impl_->demotable_active.clear();
         for (auto& dp : impl_->demotable_draining) if (dp.pool) vmaDestroyPool(vma_, dp.pool);
+        impl_->demotable_draining.clear();
         for (auto& [mt, pool] : impl_->small_pools) if (pool) vmaDestroyPool(vma_, pool);
+        impl_->small_pools.clear();
         for (auto& [mt, pool] : impl_->demoted_pools) if (pool) vmaDestroyPool(vma_, pool);
+        impl_->demoted_pools.clear();
     }
     if (vma_) vmaDestroyAllocator(vma_);
+    vma_ = nullptr;
     extras::streamline_shutdown();
     if (device_) vkDestroyDevice(device_, nullptr);
+    device_ = VK_NULL_HANDLE;
+    queue_ = VK_NULL_HANDLE;
     if (surface_) {
         if (owns_platform_surface_) platform::destroy_vulkan_surface(instance_, reinterpret_cast<uint64_t>(surface_));
         else vkDestroySurfaceKHR(instance_, surface_, nullptr);
+        surface_ = VK_NULL_HANDLE;
+        owns_platform_surface_ = false;
     }
     if (messenger_) vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
+    messenger_ = VK_NULL_HANDLE;
     if (instance_) vkDestroyInstance(instance_, nullptr);
+    instance_ = VK_NULL_HANDLE;
+    physical_ = VK_NULL_HANDLE;
+}
+
+Device::~Device() {
+    destroy_vulkan(!lost_);
     delete impl_;
+    impl_ = nullptr;
+}
+
+void Device::mark_lost() { lost_ = true; }
+
+bool Device::rebuild_after_loss(std::string* error) {
+    destroy_vulkan(false);
+    lost_ = false;
+    std::string err;
+    if (!init(desc_, &err)) {
+        NXLOG_E(kTag, "device rebuild after loss failed: %s", err.c_str());
+        if (error) *error = err;
+        return false;
+    }
+    NXLOG_I(kTag, "device rebuilt after loss");
+    return true;
 }
 
 // ---- validation -------------------------------------------------------------------------------------------------------
@@ -2013,9 +2048,11 @@ bool Device::submit_once(const std::function<void(VkCommandBuffer)>& fn) {
 }
 
 VkResult Device::wait_idle() {
+    if (lost_ || !device_) return VK_ERROR_DEVICE_LOST;
     std::lock_guard<std::mutex> ql(queue_mutex_);
     const VkResult r = vkDeviceWaitIdle(device_);
     if (r != VK_SUCCESS) diag_vk_note(static_cast<int>(r), "vkDeviceWaitIdle", __FILE__, __LINE__);
+    if (r == VK_ERROR_DEVICE_LOST) lost_ = true;
     return r;
 }
 

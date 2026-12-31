@@ -1766,6 +1766,38 @@ bool start(const StartOptions& opt) {
     return true;
 }
 
+void drop_overlay_for_recover() {
+    G& st = g();
+    if (st.device) st.device->mark_lost();
+    st.overlay.reset();
+}
+
+bool recreate_overlay_after_recover() {
+    G& st = g();
+    if (!st.device || !st.renderer) return true;
+    gfx::Overlay::Context oc;
+    oc.device = st.device;
+    oc.renderer = st.renderer;
+    oc.limiter = &st.limiter;
+    oc.has_window = st.window;
+    std::string err;
+    st.overlay = gfx::Overlay::create(oc, &err);
+    if (!st.overlay) {
+        NXLOG_W(kTag, "no overlay after device recovery: %s", err.c_str());
+        return false;
+    }
+    if (const GamePlay* gp = game_play(); gp && gp->settings_menu) {
+        gfx::Overlay* ov = st.overlay.get();
+        st.overlay->set_menu([gp, ov] { gp->settings_menu(g_host, *ov); });
+    } else {
+        st.overlay->add_panel("Settings", [] { draw_settings_page(g_host); });
+    }
+    if (const GamePlay* gp = game_play(); gp && gp->bind_overlay) gp->bind_overlay(st.overlay.get());
+    st.overlay->install_on_renderer();
+    apply_fps_counter(st.settings.fps);
+    return true;
+}
+
 void stop() {
     G& st = g();
     pcux::shutdown();

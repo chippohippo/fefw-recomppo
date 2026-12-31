@@ -654,6 +654,7 @@ void want_flush(uint64_t serial, bool renotify = false) {
 
 void wait_serial_blocking(uint64_t serial) {
     if (!serial || read_completed() >= serial) return;
+    if (g->dev && g->dev->lost()) return;
     if (serial > g->flushed && on_render_thread()) flush_batch();     // a serial still in the batch would never signal
     NXFT("gpu.wait");
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
@@ -1975,6 +1976,71 @@ void tear_down() {
 bool init_for_test(gfx::Device& dev, gfx::Renderer* renderer) { return bring_up(dev, renderer, nullptr, false); }
 void shutdown_for_test() { tear_down(); }
 
+bool drop_lost() {
+    if (!g) return true;
+    if (g->dev) g->dev->mark_lost();
+    run_on_render_thread([&] {
+        Gpu* gp = g;
+        if (!gp) return;
+        {
+            std::lock_guard<std::mutex> l2(gp->pmu);
+            gp->last_window = nullptr;
+        }
+        replay_shutdown();
+        tex_shutdown();
+        pool_shutdown();
+        pool_registry_detach_gpu();
+        gp->deferred.clear();
+        gp->present.shutdown();
+        gp->output.shutdown();
+        gfx::Device& d = *gp->dev;
+        if (gp->ring.buf.buffer) d.destroy_buffer(gp->ring.buf);
+        if (gp->ring.init_buf.buffer) d.destroy_buffer(gp->ring.init_buf);
+        gp->ring.buf = {};
+        gp->ring.init_buf = {};
+        for (Slot& s : gp->slots) {
+            for (auto& b : s.extra) d.destroy_buffer(b);
+            s.extra.clear();
+            for (VkDescriptorPool p : s.dpools) vkDestroyDescriptorPool(d.device(), p, nullptr);
+            s.dpools.clear();
+            if (s.upload.buffer) d.destroy_buffer(s.upload);
+            if (s.pool) vkDestroyCommandPool(d.device(), s.pool, nullptr);
+            s.pool = VK_NULL_HANDLE;
+            s.cb = VK_NULL_HANDLE;
+        }
+        if (gp->qpool) vkDestroyQueryPool(d.device(), gp->qpool, nullptr);
+        gp->qpool = VK_NULL_HANDLE;
+        if (gp->gpool) vkDestroyQueryPool(d.device(), gp->gpool, nullptr);
+        gp->gpool = VK_NULL_HANDLE;
+        if (gp->crumbs.buffer) d.destroy_buffer(gp->crumbs);
+        if (gp->timeline) vkDestroySemaphore(d.device(), gp->timeline, nullptr);
+        gp->timeline = VK_NULL_HANDLE;
+        gp->batch.clear();
+    });
+    NXLOG_I(kTag, "NVN GPU objects dropped after device loss");
+    return true;
+}
+
+bool rebind_after_loss() {
+    if (!g || !g->dev) return false;
+    Gpu* gp = g;
+    gfx::Device& dev = *gp->dev;
+    VkSemaphoreTypeCreateInfo tci = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    tci.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    tci.initialValue = gp->submitted;
+    VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &tci};
+    if (vkCreateSemaphore(dev.device(), &sci, nullptr, &gp->timeline) != VK_SUCCESS) return false;
+    gp->completed.store(gp->submitted);
+    for (Slot& s : gp->slots)
+        if (!create_slot(s)) return false;
+    if (gp->rend) {
+        run_on_render_thread([&] { gp->present_ok = gp->present.init(dev, gp->rend->format()); });
+        run_on_render_thread([&] { gp->output_ok = gp->output.init(dev); });
+    }
+    NXLOG_I(kTag, "NVN back end rebound after device loss");
+    return true;
+}
+
 }  // namespace nxrt::nvn::be::gpu
 
 namespace nxrt::nvn {
@@ -1992,6 +2058,8 @@ bool install_backend(const BackendDesc& desc) {
 }
 
 void shutdown_backend() { be::gpu::tear_down(); }
+bool drop_lost_backend() { return be::gpu::drop_lost(); }
+bool rebind_backend_after_loss() { return be::gpu::rebind_after_loss(); }
 bool present_last_frame_again() {
     return be::gpu::active() && be::gpu::present_again();
 }

@@ -137,4 +137,10 @@ std::string save_dir();
 // False when the file is absent, exceeds max_bytes, or cannot be read.
 bool romfs_read_file(const std::string& image_path, std::vector<uint8_t>& out, uint64_t max_bytes = 64ull << 20);
 
+// Rebuilds the RomFS image from the current mod mounts. When a live image already exists and the new
+// one keeps the same size and file count, the live image is rebuilt in place so open storage handles
+// see the new bytes. *layout_changed is true when the size or file count moved: the running mount
+// then needs a restart. False with *err when the rebuild itself failed.
+bool romfs_reload(std::string* err = nullptr, bool* layout_changed = nullptr);
+
 }  // namespace nxrt::services

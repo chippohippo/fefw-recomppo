@@ -32,6 +32,10 @@ struct BackendDesc {
 
 bool install_backend(const BackendDesc& desc);   // idempotent per process: a second call with another device fails
 void shutdown_backend();                         // waits for the GPU, destroys every Vulkan object of the back end
+// Device-loss recovery: drop GPU objects without waiting, keep guest NVN objects and the render thread, then
+// recreate slots, pipelines and imported pools on the rebuilt device. Render thread (or queued onto it).
+bool drop_lost_backend();
+bool rebind_backend_after_loss();
 bool backend_installed();
 // Writes the on-disk caches (the pipeline cache) now. For the paths that end the process without shutting the back end down (window closed).
 void backend_flush_caches();

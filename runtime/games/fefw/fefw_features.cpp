@@ -103,8 +103,16 @@ void register_fefw_features() {
     add_bool("diag_watchdog_recover", "Watchdog recovery",
              "After a freeze dump, clear a pause or mutex whose owner thread has already exited.", "diag", "watchdog_recover",
              Apply::Live);
+    add_bool("diag_device_recover", "GPU device-loss recovery",
+             "After a driver reset, recreate the Vulkan device and GPU resources. If that fails, copy saves and exit cleanly.",
+             "diag", "device_recover", Apply::Live);
     add_bool("diag_crash_minidump", "Crash minidump", "Write a small .dmp beside the text crash report.", "diag", "crash_minidump",
              Apply::Restart);
+    add_bool("mods_drag_reorder", "Drag to reorder mods", "Drag a profile row to change which mod wins on the same file.", "mods",
+             "drag_reorder", Apply::Live);
+    add_bool("mods_live_reload", "Live mod reload",
+             "Reload RomFS and data mods without a restart when file paths and sizes stay the same.", "mods", "live_reload",
+             Apply::Live);
 
     add_bool("pc_rebind", "In-game rebinding", "F1 keyboard list becomes buttons. Click one, then press the new key.", "pc", "rebind",
              Apply::Live);

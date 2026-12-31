@@ -108,6 +108,9 @@ bool set_profile_entry(const char* name, bool data, const std::string& value, bo
 // New file listing every mod installed right now (no data folders). False when the name is reserved,
 // invalid, or the file is already there.
 bool create_profile(const char* name, std::string* err = nullptr);
+// Moves one profile line so later lines still win on the same file. from and to are indices into
+// read_profile's list. False when the profile or the indices are invalid.
+bool move_profile_entry(const char* name, size_t from, size_t to, std::string* err = nullptr);
 
 struct Choice {
     bool data = false;

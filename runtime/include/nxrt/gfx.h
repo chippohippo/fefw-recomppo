@@ -274,6 +274,10 @@ public:
     // Runs fn on a command buffer of a transient pool, submits it and waits for it (uploads, tests).
     bool submit_once(const std::function<void(VkCommandBuffer)>& fn);
     VkResult wait_idle();   // vkDeviceWaitIdle's result (VK_ERROR_DEVICE_LOST after a driver reset)
+    void mark_lost();       // after VK_ERROR_DEVICE_LOST: destructor and wait_idle skip a wait that cannot finish
+    bool lost() const { return lost_; }
+    // Drops the lost logical device and creates it again on the same instance path. The Device object stays.
+    bool rebuild_after_loss(std::string* error = nullptr);
 
     void set_name(VkObjectType type, uint64_t handle, const char* name);     // VK_EXT_debug_utils, no-op without it
 
@@ -306,7 +310,10 @@ private:
     bool validation_ = false;
     bool debug_utils_ = false;
     bool owns_platform_surface_ = false;
+    bool lost_ = false;
+    DeviceDesc desc_{};
     Impl* impl_ = nullptr;
+    void destroy_vulkan(bool wait);
 };
 
 // ---- presentation -----------------------------------------------------------------------------------------------------
@@ -407,6 +414,8 @@ public:
 
     RendererStats stats() const;
     void wait_idle();
+    void drop_lost();   // destroys swapchain objects without waiting on a lost device
+    bool rebuild_after_loss(std::string* error = nullptr);
 
 private:
     Renderer() = default;
