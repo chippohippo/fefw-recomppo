@@ -8,7 +8,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_MSC_VER)
 #include <intrin.h>
 #endif
 
@@ -21,12 +21,13 @@ inline uint64_t qpc_scale_slow(uint64_t v, uint64_t numer, uint64_t denom) {
 namespace qpc_detail {
 
 inline uint64_t mullhi(uint64_t x, uint64_t y) {
-#if defined(__SIZEOF_INT128__)
-    return static_cast<uint64_t>((static_cast<unsigned __int128>(x) * y) >> 64);
-#elif defined(_MSC_VER)
-    unsigned __int64 hi = 0;
+#if defined(_MSC_VER)
+    // clang-cl defines __SIZEOF_INT128__, but a 128-bit divide becomes __udivti3, which the MSVC link does not provide.
+    uint64_t hi = 0;
     _umul128(x, y, &hi);
     return hi;
+#elif defined(__SIZEOF_INT128__)
+    return static_cast<uint64_t>((static_cast<unsigned __int128>(x) * y) >> 64);
 #else
     const uint64_t x0 = x & 0xffffffffull, x1 = x >> 32;
     const uint64_t y0 = y & 0xffffffffull, y1 = y >> 32;
@@ -38,23 +39,24 @@ inline uint64_t mullhi(uint64_t x, uint64_t y) {
 
 // (hi:lo) / d, with hi < d so the quotient fits in 64 bits. *rem receives the remainder.
 inline uint64_t div128_64(uint64_t hi, uint64_t lo, uint64_t d, uint64_t* rem) {
-#if defined(__SIZEOF_INT128__)
+#if defined(_MSC_VER)
+    // _udiv128 requires hi < d. That holds for gen_div. The rare wide path in fast() may not, so fall through.
+    if (hi < d) return _udiv128(hi, lo, d, rem);
+#endif
+#if defined(__SIZEOF_INT128__) && !defined(_MSC_VER)
     const unsigned __int128 n = (static_cast<unsigned __int128>(hi) << 64) | lo;
     *rem = static_cast<uint64_t>(n % d);
     return static_cast<uint64_t>(n / d);
-#elif defined(_MSC_VER)
-    return _udiv128(hi, lo, d, rem);
 #else
-    // Knuth-style, only used when the compiler has neither intrinsic. hi < d.
-    uint64_t q = 0, r = hi;
-    for (int i = 63; i >= 0; --i) {
-        const uint64_t bit = (lo >> i) & 1ull;
-        const uint64_t next = (r << 1) | bit;
-        if (r > (UINT64_MAX >> 1) || next >= d) {
-            r = next - d;
-            q |= 1ull << i;
-        } else {
-            r = next;
+    // Restoring division. Used on Windows when hi >= d, and when the compiler has neither intrinsic.
+    uint64_t q = 0, r = 0;
+    for (int i = 127; i >= 0; --i) {
+        const uint64_t bit = i >= 64 ? ((hi >> (i - 64)) & 1ull) : ((lo >> i) & 1ull);
+        const bool carry = (r >> 63) != 0;
+        r = (r << 1) | bit;
+        if (carry || r >= d) {
+            r -= d;
+            if (i < 64) q |= 1ull << i;
         }
     }
     *rem = r;
