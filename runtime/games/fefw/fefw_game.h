@@ -55,6 +55,9 @@ void set_clock_log(int period_s);   // live
 void frame_install(uint64_t base);
 void frame_step(float step, int target);   // once per frame (the time manager's step, frames of 1/59.94 s; the target frame rate)
 void frame_set_enabled(bool on);           // live
+// [fefw] fps_target = uncapped: frame counts follow the measured step instead of native/target, so they stay at real-time speed
+// when the frame rate moves. Off by default (the stored target).
+void frame_set_count_from_step(bool on);
 struct FrameFixInfo {
     bool installed = false, on = false, quake = false;
     float scale = 1.0f;                    // the frame's share of a 1/30 s step (1 = the game's own values)
@@ -71,6 +74,8 @@ void settings_menu(play::UiHost& host, gfx::Overlay& overlay);
 
 // fefw_res.cpp: [fefw] output / render_ratio / render / shadow_size / quality (the render configs, notes/resolution.md)
 void res_install(uint64_t base);
+// fefw_display.cpp: one log line when any stream-5 display key is set ([fefw] fps_target, cutscene_bars, hud_inset, ...).
+void display_log();
 
 // fefw_detail.cpp: [fefw] reflections / ambient_occlusion / crowd_detail / scenery_detail, the game's graphics settings files edited as
 // they load. Install before the game's file system is set up.

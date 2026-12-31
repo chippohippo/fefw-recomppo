@@ -62,6 +62,7 @@
 
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
+#include "nxrt/display_opts.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
@@ -703,13 +704,23 @@ void hook_movie_target(::Ctx* c, uint64_t, void*) {
         dispatch_call(c, clear);
         *c = saved;
     }
-    const int32_t inner = std::min(tw, static_cast<int32_t>(std::lround(th * 16.0 / 9.0)));
-    const int32_t x = (tw - inner) / 2;
-    call_keep(c, viewport, cmd, static_cast<uint32_t>(x), 0, static_cast<uint32_t>(inner), static_cast<uint32_t>(th));
+    // [fefw] cutscene_bars. "game" is the centred 16:9 pillarbox. 21:9 and fill crop (the viewport can start above the target).
+    static const display::CutsceneBars bars = [] {
+        display::CutsceneBars m = display::CutsceneBars::Game;
+        const char* warn = nullptr;
+        const std::string raw = config_get_str("fefw", "cutscene_bars", "game");
+        if (!display::parse_cutscene_bars(raw, &m, &warn)) NXLOG_W(kTag, "[fefw] cutscene_bars = %s: %s", raw.c_str(), warn);
+        return m;
+    }();
+    const display::CutsceneViewport vp = display::cutscene_viewport(tw, th, bars);
+    auto sx = [](int32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(v)); };
+    call_keep(c, viewport, cmd, sx(vp.x), sx(vp.y), sx(vp.w), sx(vp.h));
     t_movie.sp = c->x[31];
     t_movie.w = tw;
     t_movie.h = th;
-    if (first(kCMovie)) NXLOG_I(kTag, "ultrawide: movie on a %dx%d target: black bars, picture at x %d, %dx%d", tw, th, x, inner, th);
+    if (first(kCMovie))
+        NXLOG_I(kTag, "ultrawide: movie on a %dx%d target (%s): viewport x %d y %d, %dx%d", tw, th, display::cutscene_bars_name(bars), vp.x,
+                vp.y, vp.w, vp.h);
 }
 
 // Midhook in front of the tail call: the function's epilogue (0x1904c24..0x1904c4c), the draw as the tail call makes it, then the viewport
@@ -794,6 +805,16 @@ void wide_install(uint64_t base, int out_w, int out_h) {
     auto on = [&](const char* g) { return skip.find(std::string(",") + g + ",") == std::string::npos; };
     const std::string hm = on("hud") ? wide_hud_mode() : "16:9";
     w.hud_k = wide_hud_k(w.k, hm);
+    {
+        int inset = 0;
+        const char* warn = nullptr;
+        const std::string raw = config_get_str("fefw", "hud_inset", "0");
+        if (!display::parse_hud_inset(raw, &inset, &warn)) NXLOG_W(kTag, "[fefw] hud_inset = %s: %s", raw.c_str(), warn);
+        const float k0 = w.hud_k;
+        w.hud_k = display::hud_with_inset(w.hud_k, inset);
+        if (inset > 0 && w.hud_k != k0)
+            NXLOG_I(kTag, "ultrawide: HUD inset %d%%, width factor %.3f -> %.3f", inset, static_cast<double>(k0), static_cast<double>(w.hud_k));
+    }
     w.hud_delta = 960.0f * (w.hud_k - 1.0f);
     w.hud_mode = hm == "wide" ? "wide" : hm == "21:9" ? "21:9" : "16:9";
     w.hud_enabled = w.hud_delta > 0.5f;
