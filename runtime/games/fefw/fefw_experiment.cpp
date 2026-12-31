@@ -446,4 +446,19 @@ void experiment_bind_overlay(gfx::Overlay* overlay) {
     overlay->set_hud(&hud_draw, true, g_opt.console ? console_hotkey() : 0);
 }
 
+void experiment_draw_hud() {
+    if (!g_installed || !g_opt.any_hud()) return;
+    hud_draw();
+}
+
+bool experiment_wants_hud() { return g_installed && g_opt.any_hud(); }
+
+int experiment_hud_hotkey() { return (g_installed && g_opt.console) ? console_hotkey() : 0; }
+
+void experiment_note_forecast(int shown) {
+    if (!g_installed || !g_opt.hit_rate) return;
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_session.set_forecast(shown, g_opt.hit_model);
+}
+
 }  // namespace nxrt::games::fefw

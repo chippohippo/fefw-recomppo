@@ -105,6 +105,8 @@ Every one of these is configurable. F3 is left unbound so a player can assign it
 | F1 | Settings menu | `[gfx] overlay_key` |
 | F2 | Frame-rate counter | `[fps] key` in `controls.ini` |
 | F3 | Unbound | |
+| Pause | Danger zone, when `[tactics] danger_zone` is on | `[tactics] danger_key` |
+| Grave | Cycle the focused enemy, when single-enemy range is on | `[tactics] focus_key` |
 | F4 | Hold for battle / cutscene skip | `[qol] skip_key` |
 | F5 | Hold for turbo | `[qol] turbo_key` |
 | F6 | Save editor | `[fefw] save_editor_key` |

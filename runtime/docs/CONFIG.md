@@ -612,6 +612,21 @@ Optional, and off unless the key says otherwise. They are read at start (`games/
 | `experiment` | `console_key` | `F7` | `NXRT_EXPERIMENT_CONSOLE_KEY` | `games/fefw/fefw_experiment.cpp` | SDL scancode name of the key that opens the experiment console. `none` disables the key. An unknown name uses F7. Read when the overlay is bound. |
 | `experiment` | `cheats` | `false` | `NXRT_EXPERIMENT_CHEATS` | `games/fefw/fefw_experiment.cpp` | Arms `peek` and `poke` in the console. Poke writes only a mapped writable range, aligned to the width, and logs the address. Off: those commands refuse. |
 
+### Danger zone and live forecast (`fefw.ini`, `[tactics]`)
+
+Optional, and off unless the key says otherwise. Both apply while the game runs. The danger zone reads the live unit table and tints tiles; the live forecast reads the open combat forecast and, when `[experiment] hit_rate` is also on, fills that panel.
+
+| Section | Key | Default | Environment variable | Read by | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `tactics` | `danger_zone` | `false` | `NXRT_TACTICS_DANGER_ZONE` | `games/fefw/fefw_tactics.cpp` | Tint every tile an enemy can reach and attack next turn. Movement is the class move from Job.bin plus a personal bonus from Person.bin. Attack range uses `attack_min` / `attack_max` because Item.bin weapon range is not a confirmed field. Steps are Manhattan: terrain costs are not a confirmed live table. |
+| `tactics` | `live_forecast` | `false` | `NXRT_TACTICS_LIVE_FORECAST` | `games/fefw/fefw_tactics.cpp` | When the combat forecast is up (`AttackTurn_Arrow`, or `Player_Face` with `Target_Face`), read its TextBox strings and show Hit / damage / crit / Mt. A displayed hit is also given to the hit-rate panel. |
+| `tactics` | `single_enemy` | `false` | `NXRT_TACTICS_SINGLE_ENEMY` | `games/fefw/fefw_tactics.cpp` | Danger zone shows only one enemy: the one under the map cursor, or the focused enemy. |
+| `tactics` | `attack_min` | `1` | `NXRT_TACTICS_ATTACK_MIN` | `games/fefw/fefw_tactics.cpp` | Minimum attack range in tiles, 0 to 10. |
+| `tactics` | `attack_max` | `2` | `NXRT_TACTICS_ATTACK_MAX` | `games/fefw/fefw_tactics.cpp` | Maximum attack range in tiles, 0 to 10. Raise this for a map whose enemies carry long-range weapons. |
+| `tactics` | `danger_key` | `Pause` | `NXRT_TACTICS_DANGER_KEY` | `games/fefw/fefw_tactics.cpp` | Toggle the danger zone. SDL scancode name, or `none`. Pause is not in the #9 key map, not a factory game binding, and not Insert or Home. F3 stays unbound. |
+| `tactics` | `focus_key` | `Grave` | `NXRT_TACTICS_FOCUS_KEY` | `games/fefw/fefw_tactics.cpp` | Cycle the focused enemy while single-enemy range is on. Grave is not a factory game binding and is not in the #9 key map. The key is ignored while the F1 menu, mod menu, save editor, experiment console or software keyboard is open, because Grave types a character there. |
+| `tactics` | `single_key` | `none` | `NXRT_TACTICS_SINGLE_KEY` | `games/fefw/fefw_tactics.cpp` | Optional key that toggles single-enemy range. |
+
 ### Audio notes
 
 When the sink has a clock of its own (XAudio2, or `paced`), the audio renderer keeps about 40 ms of audio queued on it and renders the next 5 ms frame whenever the queue falls below that, instead of waiting on the host clock. The sound card and the host clock never agree exactly; pacing by the host clock alone would fill the queue slowly (frames dropped) or drain it (a click). With the null sink the renderer keeps its 5 ms host-clock pacing. The pace does not depend on the game's frame rate: the renderer runs on its own thread and the game's audio thread waits for the renderer's frame event.

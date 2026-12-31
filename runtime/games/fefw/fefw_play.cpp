@@ -393,6 +393,7 @@ void play_install(uint64_t base, play::GameHost*, const play::Settings&) {
         s.movie_count = hook_add_inline(base + kMovieCount, &hook_movie_count);
     }
     qol_install_maps(base);   // after cursor_real_time, so a faster cursor multiplies the step that hook already chose
+    tactics_install(base);    // danger zone and live forecast; hooks the cursor, camera and forecast panes
     const int64_t period = config_get_int("fefw", "clock_log", 10);
     g_clock_period.store(static_cast<int>(std::clamp<int64_t>(period, 0, 3600)));
     const bool threads = !s.clock_run.exchange(true);   // the clock thread always samples (the F1 menu shows it); it logs when period > 0
