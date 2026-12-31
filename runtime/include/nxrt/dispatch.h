@@ -18,9 +18,17 @@ void fn_register(uint64_t guest_addr, GuestFn fn);
 GuestFn fn_lookup(uint64_t guest_addr);
 size_t fn_count();
 void fn_clear();                                  // tests only: no thread may be inside a lookup
-// The guest function whose host code contains `host_rip` (nearest registered function at or below it, within 4 MiB), or 0.
-// Used by the crash handler and the watchdog to turn a host address into the lifted function it belongs to.
-uint64_t guest_function_of(uint64_t host_rip);
+// The recompiled function whose host code contains `host_rip` (nearest registered function at or below it, within 4 MiB).
+// `guest` is the game's address (f_<guest> in reports), `host_entry` is where that function was compiled, `offset` is
+// `host_rip - host_entry`. All zero when the address is not inside lifted code. The lookup never takes a lock the caller
+// might already hold: a crash or a freeze dump can call it while a registration is in progress and still returns.
+struct GuestFnSite {
+    uint64_t guest = 0;
+    uint64_t host_entry = 0;
+    uint64_t offset = 0;
+};
+GuestFnSite guest_function_site(uint64_t host_rip);
+uint64_t guest_function_of(uint64_t host_rip);   // guest_function_site(host_rip).guest
 
 // ---- HLE thunks ----------------------------------------------------------------------------------------------------
 // Each thunk is a 16-byte slot in [mem::kHleBase, +mem::kHleSize). Calling the address through call_indirect runs the host

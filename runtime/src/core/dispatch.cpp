@@ -9,6 +9,7 @@
 #include <bit>
 #include <atomic>
 #include <cstdio>
+#include <utility>
 #include "nxrt/tl_counts.h"
 #include <cstring>
 #include <memory>
@@ -112,13 +113,39 @@ Table* table_for_write() {
     return raw;
 }
 
-// host-address order for guest_function_of: rebuilt lazily when the table changed
-struct ByHost {
-    std::vector<std::pair<uint64_t, uint64_t>> v;   // (host fn address, guest address) sorted by host address
-    size_t built_for = ~size_t(0);
+// Host-address order for guest_function_site. Rebuilt lazily when g_byhost_epoch changes (every register, including a
+// replacement: the old index keyed only on the function count, so a replaced function stayed at its previous host address).
+// The published snapshot is a raw pointer into g_byhost_keep. Readers load it with no lock, so a crash inside a registration
+// cannot deadlock on this mutex. g_byhost_keep holds every snapshot for the process; fn_clear (tests only) drops them.
+struct ByHostSnap {
+    std::vector<std::pair<uint64_t, uint64_t>> v;   // (host fn address, guest address), sorted by host address
+    uint32_t epoch = 0;
 };
 std::mutex g_byhost_lock;
-ByHost g_byhost;
+std::atomic<uint32_t> g_byhost_epoch{0};
+std::atomic<const ByHostSnap*> g_byhost_pub{nullptr};
+std::vector<std::shared_ptr<const ByHostSnap>> g_byhost_keep;
+
+void bump_byhost() { g_byhost_epoch.fetch_add(1, std::memory_order_release); }
+
+void publish_byhost_locked() {   // g_byhost_lock held
+    const uint32_t e1 = g_byhost_epoch.load(std::memory_order_acquire);
+    auto built = std::make_shared<ByHostSnap>();
+    Table* t = g_table.load(std::memory_order_acquire);
+    if (t) {
+        built->v.reserve(t->used);
+        for (size_t i = 0; i <= t->mask; i++) {
+            const uint64_t a = t->slots[i].addr.load(std::memory_order_acquire);
+            const GuestFn f = a ? t->slots[i].fn.load(std::memory_order_acquire) : nullptr;
+            if (f) built->v.emplace_back(reinterpret_cast<uint64_t>(f), a);
+        }
+    }
+    std::sort(built->v.begin(), built->v.end());
+    if (g_byhost_epoch.load(std::memory_order_acquire) != e1) return;   // a register landed during the copy: leave the old snapshot
+    built->epoch = e1;
+    g_byhost_keep.push_back(built);
+    g_byhost_pub.store(built.get(), std::memory_order_release);
+}
 
 // ---- HLE thunks
 struct Thunk {
@@ -173,6 +200,7 @@ void fn_register(uint64_t guest_addr, GuestFn fn) {
             t->slots[h].fn.store(fn, std::memory_order_release);
             flat_put(guest_addr, fn);
             g_fn_epoch.fetch_add(1, std::memory_order_release);      // a replaced function: the per-thread caches may hold the old one
+            bump_byhost();
             return;
         }
         if (!a) break;
@@ -183,6 +211,7 @@ void fn_register(uint64_t guest_addr, GuestFn fn) {
     flat_put(guest_addr, fn);
     t->used++;
     g_fn_count.fetch_add(1, std::memory_order_relaxed);
+    bump_byhost();
 }
 
 GuestFn fn_lookup(uint64_t guest_addr) {
@@ -207,31 +236,36 @@ void fn_clear() {
     g_all_tables.clear();
     g_fn_count = 0;
     std::lock_guard<std::mutex> l2(g_byhost_lock);
-    g_byhost = {};
+    bump_byhost();
+    g_byhost_pub.store(nullptr, std::memory_order_release);
+    g_byhost_keep.clear();
 }
 
-uint64_t guest_function_of(uint64_t host_rip) {
-    std::lock_guard<std::mutex> lk(g_byhost_lock);
-    size_t n = g_fn_count.load(std::memory_order_relaxed);
-    if (g_byhost.built_for != n) {
-        g_byhost.v.clear();
-        Table* t = g_table.load(std::memory_order_acquire);
-        if (t)
-            for (size_t i = 0; i <= t->mask; i++) {
-                uint64_t a = t->slots[i].addr.load(std::memory_order_acquire);
-                GuestFn f = a ? t->slots[i].fn.load(std::memory_order_acquire) : nullptr;
-                if (f) g_byhost.v.emplace_back(reinterpret_cast<uint64_t>(f), a);
-            }
-        std::sort(g_byhost.v.begin(), g_byhost.v.end());
-        g_byhost.built_for = n;
+GuestFnSite guest_function_site(uint64_t host_rip) {
+    GuestFnSite site;
+    if (!host_rip) return site;
+    const ByHostSnap* snap = g_byhost_pub.load(std::memory_order_acquire);
+    if (!snap || snap->epoch != g_byhost_epoch.load(std::memory_order_acquire)) {
+        if (g_byhost_lock.try_lock()) {
+            snap = g_byhost_pub.load(std::memory_order_acquire);
+            if (!snap || snap->epoch != g_byhost_epoch.load(std::memory_order_acquire)) publish_byhost_locked();
+            snap = g_byhost_pub.load(std::memory_order_acquire);
+            g_byhost_lock.unlock();
+        }
     }
-    auto& v = g_byhost.v;
+    if (!snap || snap->v.empty()) return site;
+    const auto& v = snap->v;
     auto it = std::upper_bound(v.begin(), v.end(), std::make_pair(host_rip, ~uint64_t(0)));
-    if (it == v.begin()) return 0;
+    if (it == v.begin()) return site;
     --it;
-    if (host_rip - it->first > 0x400000) return 0;
-    return it->second;
+    if (host_rip - it->first > 0x400000) return site;
+    site.host_entry = it->first;
+    site.guest = it->second;
+    site.offset = host_rip - it->first;
+    return site;
 }
+
+uint64_t guest_function_of(uint64_t host_rip) { return guest_function_site(host_rip).guest; }
 
 // ---- HLE thunks -----------------------------------------------------------------------------------------------------
 

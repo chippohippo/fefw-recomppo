@@ -100,6 +100,9 @@ jobs:
       - name: Report analysis tests
         run: python tools/analyze_reports_test.py
 
+      - name: Crash symbolizer tests
+        run: python tools/symbolize_test.py
+
       - name: Test runtime pack script tests
         run: python tools/pack_test_rt_test.py
 
@@ -249,3 +252,15 @@ jobs:
           $parallel = $LASTEXITCODE
           ctest --test-dir build --output-on-failure -R "^($($serial -join '|'))$"
           if ($parallel -or $LASTEXITCODE) { exit 1 }
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nxrt-test-logs
+          path: |
+            build/Testing/Temporary/LastTest.log
+            build/**/*_crash.txt
+            build/**/*_freeze.txt
+            build/**/*.dmp
+          if-no-files-found: ignore

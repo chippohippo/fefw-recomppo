@@ -110,6 +110,24 @@ void set_paused(bool paused, uint32_t owner_tid) {
 
 bool is_paused() { return g_paused.load(std::memory_order_acquire); }
 
+bool recover_orphaned_pause() {
+    if (!g_paused.load(std::memory_order_acquire)) return false;
+    const uint32_t owner = g_pause_owner_tid.load(std::memory_order_relaxed);
+    if (owner == 0) return false;   // no owner thread: something outside wait_if_paused() is expected to clear it
+    bool dead = false;
+    HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, owner);
+    if (!h) {
+        dead = GetLastError() == ERROR_INVALID_PARAMETER;
+    } else {
+        DWORD code = STILL_ACTIVE;
+        if (GetExitCodeThread(h, &code)) dead = code != STILL_ACTIVE;
+        CloseHandle(h);
+    }
+    if (!dead) return false;
+    set_paused(false);
+    return true;
+}
+
 void wait_if_paused() {
     if (!g_paused.load(std::memory_order_acquire)) return;
     if (is_pause_owner()) return;
